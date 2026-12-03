@@ -1,0 +1,351 @@
+[
+  {
+    "id": "DOC-001",
+    "title": "Política de contratação v3",
+    "source": "sp",
+    "type": "Política",
+    "author": "Diretoria jurídica",
+    "date": "2023-01-01",
+    "start": "2023-01-01",
+    "end": "2025-12-31",
+    "status": "substituída",
+    "version": 3,
+    "authority": 3,
+    "sections": {
+      "4.1": "Contratos superiores a R$ 1 milhão exigem revisão financeira.",
+      "4.2": "A multa contratual máxima é de 15% do valor contratual.",
+      "4.3": "Exceções dependem de aprovação da diretoria jurídica.",
+      "5.1": "Fornecedores de tecnologia exigem revisão de segurança da informação."
+    }
+  },
+  {
+    "id": "DOC-002",
+    "title": "Política de contratação v4",
+    "source": "sp",
+    "type": "Política",
+    "author": "Diretoria jurídica",
+    "date": "2026-01-01",
+    "start": "2026-01-01",
+    "end": null,
+    "status": "vigente",
+    "version": 4,
+    "authority": 3,
+    "sections": {
+      "4.1": "Contratos superiores a R$ 1 milhão exigem aprovação financeira.",
+      "4.2": "A multa contratual padrão não pode exceder 10% do valor total.",
+      "4.3": "Multas acima do limite exigem aprovação formal da diretoria jurídica.",
+      "4.4": "Exceções são específicas ao contrato aprovado, salvo autorização expressa em contrário.",
+      "4.5": "Aprovações históricas não são automaticamente reutilizáveis.",
+      "5.1": "Contratações de tecnologia exigem revisão de segurança da informação."
+    }
+  },
+  {
+    "id": "DOC-003",
+    "title": "Política de contratação v5",
+    "source": "sp",
+    "type": "Política",
+    "author": "Diretoria jurídica",
+    "date": "2026-11-28",
+    "start": null,
+    "end": null,
+    "status": "minuta",
+    "version": 5,
+    "authority": 3,
+    "sections": {
+      "4.1": "Contratos superiores a R$ 1 milhão exigem aprovação financeira.",
+      "4.2": "A multa contratual padrão não pode exceder 8% do valor total.",
+      "4.3": "Multas acima do limite exigem aprovação formal da diretoria jurídica.",
+      "4.4": "Exceções são específicas ao contrato aprovado, salvo autorização expressa em contrário.",
+      "4.5": "Aprovações históricas não são automaticamente reutilizáveis.",
+      "5.1": "Contratações de tecnologia exigem revisão de segurança da informação.",
+      "6.1": "As exceções existentes serão reavaliadas conforme escopo e disposições de transição. Contratos assinados são encaminhados para avaliação humana."
+    }
+  },
+  {
+    "id": "DOC-004",
+    "title": "Política de proteção de dados de fornecedores",
+    "source": "sp",
+    "type": "Política",
+    "author": "Beatriz Santos",
+    "date": "2026-01-01",
+    "start": "2026-01-01",
+    "end": null,
+    "status": "vigente",
+    "version": 1,
+    "authority": 3,
+    "sections": {
+      "2.1": "Fornecedores que processam dados pessoais devem possuir anexo com responsabilidades e finalidades do tratamento.",
+      "2.2": "O departamento de privacidade deve aprovar a contratação.",
+      "2.3": "Incidentes devem ser comunicados à Nexora em até 24 horas conforme esta política interna."
+    }
+  },
+  {
+    "id": "DOC-005",
+    "title": "Política de segurança da informação",
+    "source": "sp",
+    "type": "Política",
+    "author": "Camila Rocha",
+    "date": "2026-01-01",
+    "start": "2026-01-01",
+    "end": null,
+    "status": "vigente",
+    "version": 1,
+    "authority": 3,
+    "sections": {
+      "3.1": "Fornecedores de tecnologia e infraestrutura exigem avaliação de segurança registrada antes da contratação.",
+      "3.2": "Serviços de infraestrutura devem prever criptografia.",
+      "3.3": "Serviços de infraestrutura devem prever controles de acesso.",
+      "3.4": "O fornecedor deve identificar um responsável formal por incidentes."
+    }
+  },
+  {
+    "id": "DOC-006",
+    "title": "Contrato DataCloud 2024",
+    "source": "cms",
+    "type": "Contrato",
+    "author": "Mariana Costa",
+    "date": "2024-03-15",
+    "start": "2024-03-15",
+    "end": "2025-03-15",
+    "status": "encerrado",
+    "version": 1,
+    "authority": 2,
+    "sections": {
+      "1": "CTR-2024-017. Migração emergencial com a DataCloud Tecnologia Ltda.",
+      "2": "Preço integral de R$ 800.000.",
+      "4": "Multa de 20% autorizada em caráter excepcional pela diretoria jurídica.",
+      "5": "Integra o contrato o anexo de proteção de dados."
+    }
+  },
+  {
+    "id": "DOC-007",
+    "title": "Aprovação excepcional — DataCloud",
+    "source": "out",
+    "type": "E-mail",
+    "author": "Ricardo Almeida",
+    "date": "2024-03-15",
+    "start": "2024-03-15",
+    "end": null,
+    "status": "histórico",
+    "version": 1,
+    "authority": 3,
+    "sections": {
+      "Autorização": "Autorizo excepcionalmente uma multa contratual de até 20% para o contrato CTR-2024-017, considerando a urgência da migração e o impacto operacional.",
+      "Escopo": "Esta autorização é exclusiva para o contrato mencionado, não sendo aplicável automaticamente a renovações ou novas contratações."
+    }
+  },
+  {
+    "id": "DOC-008",
+    "title": "Conversa interna sobre a DataCloud",
+    "source": "teams",
+    "type": "Conversa",
+    "author": "Felipe Martins e Mariana Costa",
+    "date": "2026-11-26",
+    "start": "2026-11-26",
+    "end": null,
+    "status": "informal",
+    "version": 1,
+    "authority": 1,
+    "sections": {
+      "Felipe": "Acredito que podemos reutilizar a autorização de multa de 20% porque a DataCloud já foi contratada.",
+      "Mariana": "Precisamos verificar a política vigente e o escopo da autorização anterior antes de decidir."
+    }
+  },
+  {
+    "id": "DOC-009",
+    "title": "Solicitação de contratação DataCloud",
+    "source": "buy",
+    "type": "Solicitação",
+    "author": "Felipe Martins",
+    "date": "2026-12-03",
+    "start": "2026-12-03",
+    "end": null,
+    "status": "aberta",
+    "version": 1,
+    "authority": 2,
+    "sections": {
+      "Objeto": "Processamento e armazenamento de informações de clientes, incluindo dados pessoais.",
+      "Condições": "Fornecedor DataCloud. R$ 2.000.000 por 24 meses. Objetivo de início em janeiro de 2027.",
+      "Aprovações": "Avaliação de segurança e aprovação financeira pendentes."
+    }
+  },
+  {
+    "id": "DOC-010",
+    "title": "Novo contrato DataCloud 2026",
+    "source": "upload",
+    "type": "Contrato",
+    "author": "Jurídico",
+    "date": "2026-12-05",
+    "start": "2026-12-05",
+    "end": null,
+    "status": "em revisão",
+    "version": 1,
+    "authority": 2,
+    "sections": {
+      "1": "CTR-2026-042 — A DataCloud Tecnologia Ltda. prestará serviços de processamento e armazenamento de dados à Nexora.",
+      "2": "O preço global será de R$ 2.000.000.",
+      "3": "O prazo contratual será de 24 meses.",
+      "4": "O inadimplemento sujeitará a parte responsável à multa de 20% sobre o valor total do contrato.",
+      "5": "O serviço envolve dados pessoais de clientes. Anexo de proteção de dados: ausente.",
+      "6": "A DataCloud comunicará à Nexora incidentes em até 72 horas após a ciência.",
+      "7": "Os dados serão criptografados em trânsito e em repouso.",
+      "8": "O acesso será concedido por perfil e registrado.",
+      "9": "A DataCloud designa formalmente seu gerente de segurança como responsável por incidentes.",
+      "10": "Avaliação formal de segurança, aprovação financeira e aprovação de privacidade pendentes."
+    }
+  },
+  {
+    "id": "DOC-011",
+    "title": "Lei Geral de Proteção de Dados Pessoais",
+    "source": "law",
+    "type": "Norma",
+    "author": "Presidência da República",
+    "date": "2018-08-14",
+    "start": "2018-08-14",
+    "end": null,
+    "status": "referência",
+    "version": 1,
+    "authority": 2,
+    "sections": {
+      "Lei nº 13.709/2018": "A LGPD disciplina o tratamento de dados pessoais e define papéis para controlador e operador. Também trata de medidas de segurança para proteger informações pessoais. Consulte o texto oficial para os requisitos aplicáveis.",
+      "Fonte oficial": "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm"
+    }
+  },
+  {
+    "id": "DOC-012",
+    "title": "Contrato CloudBridge 2026",
+    "source": "cms",
+    "type": "Contrato",
+    "author": "Jurídico",
+    "date": "2026-11-12",
+    "start": "2026-11-12",
+    "end": null,
+    "status": "assinado",
+    "version": 1,
+    "authority": 2,
+    "sections": {
+      "1": "CTR-2026-031 — Prestação de serviços de operações de tecnologia pela CloudBridge à Nexora por doze meses.",
+      "2": "O preço global será de R$ 650.000.",
+      "4": "O inadimplemento sujeitará a parte responsável à multa de 9% sobre o valor total."
+    }
+  },
+  {
+    "id": "DOC-013",
+    "title": "Contrato SecureNet 2026",
+    "source": "cms",
+    "type": "Contrato",
+    "author": "Jurídico",
+    "date": "2026-11-13",
+    "start": "2026-11-13",
+    "end": null,
+    "status": "em revisão",
+    "version": 1,
+    "authority": 2,
+    "sections": {
+      "1": "CTR-2026-038 — Prestação de serviços de operações de tecnologia pela SecureNet à Nexora por doze meses.",
+      "2": "O preço global será de R$ 650.000.",
+      "4": "O inadimplemento sujeitará a parte responsável à multa de 10% sobre o valor total."
+    }
+  },
+  {
+    "id": "DOC-014",
+    "title": "Contrato InfraTech 2026",
+    "source": "cms",
+    "type": "Contrato",
+    "author": "Jurídico",
+    "date": "2026-11-14",
+    "start": "2026-11-14",
+    "end": null,
+    "status": "assinado",
+    "version": 1,
+    "authority": 2,
+    "sections": {
+      "1": "CTR-2026-039 — Prestação de serviços de operações de tecnologia pela InfraTech à Nexora por doze meses.",
+      "2": "O preço global será de R$ 650.000.",
+      "4": "O inadimplemento sujeitará a parte responsável à multa de 7% sobre o valor total."
+    }
+  },
+  {
+    "id": "DOC-015",
+    "title": "Contrato NovaStack 2026",
+    "source": "cms",
+    "type": "Contrato",
+    "author": "Jurídico",
+    "date": "2026-11-15",
+    "start": "2026-11-15",
+    "end": null,
+    "status": "assinado",
+    "version": 1,
+    "authority": 2,
+    "sections": {
+      "1": "CTR-2026-040 — Prestação de serviços de operações de tecnologia pela NovaStack à Nexora por doze meses.",
+      "2": "O preço global será de R$ 650.000.",
+      "4": "O inadimplemento sujeitará a parte responsável à multa de 12% sobre o valor total."
+    }
+  },
+  {
+    "id": "DOC-016",
+    "title": "Aprovação excepcional — NovaStack",
+    "source": "out",
+    "type": "E-mail",
+    "author": "Ricardo Almeida",
+    "date": "2026-11-15",
+    "start": "2026-11-15",
+    "end": null,
+    "status": "aprovada",
+    "version": 1,
+    "authority": 3,
+    "sections": {
+      "Autorização": "A Direção Jurídica autoriza formalmente multa de até 12% exclusivamente para CTR-2026-040.",
+      "Escopo": "Esta decisão é vinculada ao contrato NovaStack e não autoriza outras contratações."
+    }
+  },
+  {
+    "id": "DOC-017",
+    "title": "Retenção de registros BetaOffice",
+    "source": "out",
+    "type": "E-mail",
+    "author": "Camila Rocha",
+    "date": "2026-10-04",
+    "start": "2026-10-04",
+    "end": null,
+    "status": "informal",
+    "version": 1,
+    "authority": 2,
+    "sections": {
+      "Mensagem": "A BetaOffice propõe manter os registros administrativos por seis meses. A avaliação de segurança seguirá em chamado próprio."
+    }
+  },
+  {
+    "id": "DOC-018",
+    "title": "Renovação LogiHub",
+    "source": "teams",
+    "type": "Conversa",
+    "author": "Felipe Martins",
+    "date": "2026-11-07",
+    "start": "2026-11-07",
+    "end": null,
+    "status": "informal",
+    "version": 1,
+    "authority": 1,
+    "sections": {
+      "Mensagem": "Compras discutiu em caráter preliminar uma multa de 20% para o serviço de logística. Encaminhar a proposta após revisão financeira."
+    }
+  },
+  {
+    "id": "DOC-019",
+    "title": "Contrato de manutenção predial",
+    "source": "cms",
+    "type": "Contrato",
+    "author": "Jurídico",
+    "date": "2025-04-20",
+    "start": "2025-04-20",
+    "end": "2026-04-21",
+    "status": "encerrado",
+    "version": 1,
+    "authority": 2,
+    "sections": {
+      "Objeto": "Serviços de manutenção predial da Alva Facilities, com multa de 5% e sem tratamento de dados de clientes."
+    }
+  }
+]

@@ -141,6 +141,8 @@ Atualização em 2026-12-05 (planejador, rodada da madrugada): T025 e T026 estã
 
 Atualização em 2026-12-05: a tarefa 4 foi feita na T020. A tarefa 5 está na fila como T025, com a rota no detalhe da sala (`pendencias`, ao lado de `situation` e `readiness`). O bloco no Painel é a T026.
 
+Atualização em 2026-12-05 (planejador, manhã): T033 entregou o dossiê da audiência em DOCX (onda 3, item 1, parte b). O quadro de teses em DOCX (L13a) está na fila como T039, com a mesma organização da tela (`argslib.board`). O relatório da sala (L13c) vem depois dela e reaproveita o mesmo módulo.
+
 1. Onda 1, item 2: `backend/app/tasks.py` (função `agenda`), a rota em `main.py` e `backend/tests/test_agenda.py`.
 2. Onda 1, item 3: a página `frontend/src/pages/Agenda.tsx`, a entrada em `catalog.ts` e a ligação em `App.tsx`.
 3. Onda 1, item 5: as seções do menu em `catalog.ts`. Só reordena e renomeia, sem tirar nenhuma página.

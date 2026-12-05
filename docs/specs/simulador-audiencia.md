@@ -78,6 +78,7 @@ Regras:
 | `rejeitada` | `ruled.result` é `rejeitada` | Rejeitada em decisão |
 | `prejudicada` | `ruled.result` é `prejudicada` | Prejudicada em decisão |
 | `sem_rebate` | há tese do outro polo que rebate esta e nenhuma tese do cliente a rebate de volta | Ataque da parte contrária sem resposta |
+| `rascunho` | a tese é o rascunho da fase 4 (`id` `RASCUNHO`); é o único código dela | Tese em rascunho, sem cadastro |
 
 Os rótulos aparecem como estão na tela. A lista é ordenada pela ordem da tabela.
 
@@ -193,7 +194,27 @@ Critérios do roteiro em DOCX (escritos em 2026-12-05; ele só lê a simulação
 - Acesso pela regra de `room`: sem acesso, ou com simulação de outra sala, a resposta é 404. Com `status: "unavailable"`, a resposta é 409.
 - O teste abre o arquivo com `python-docx` e confere os quatro títulos e uma fonte citada.
 
-Os critérios do modo treino e da tese em rascunho serão escritos depois que a T029 entrar.
+Critérios do modo treino (escritos em 2026-12-05, depois da T029):
+- `POST /api/processes/{id}/hearing/simulations/{sim}/treino` recebe `{tese, pergunta, resposta}`. `tese` é o ID de uma tese da simulação, `pergunta` é o índice em `por_tese[tese].perguntas` e `resposta` é o texto do advogado, de 1 a 1500 caracteres.
+- A rota responde 202 e roda em job (`jobs.submit("treino", key, ...)`), como as outras rotas com IA. A `key` usa a sala, a simulação, a tese, o índice, o hash da resposta e `PROMPT_VERSION`.
+- Recusas antes do job: 404 sem acesso à sala ou com simulação de outra sala; 409 com simulação `unavailable` ou com `perguntas` da tese `indisponivel`; 422 com tese fora da simulação, índice fora da lista ou resposta vazia ou longa demais; 503 sem provedor aprovado (`ai_ready`), sem gravar nada em `transmissions`.
+- `hearing.train(s, record, row, tese, indice, resposta, *, log, only=None)` faz uma única chamada a `generation.chat` com o prompt fixo `JUDGE_TRAIN` e `purpose` `"simulador · juiz"`. Envia a tese, a pergunta (`para`, `texto`, `motivo`) e a resposta, com o pacote de fontes de `package` montado pelo texto da tese e da pergunta. `names` leva os nomes de `mask_names(record)`. Sala em segredo usa `only={"local"}`.
+- O juiz devolve só `{"lacunas": [{texto, fontes}]}`, com até 4 itens. Ele não dá nota, não diz quem vence e não reescreve a resposta. O filtro de fontes é o mesmo dos outros passos: um item sem fonte válida vai para `sem_fonte`.
+- O resultado do job é `{status: "generated" | "unavailable", lacunas, sem_fonte}`. Resposta `None` ou JSON inválido dá `unavailable`, sem erro 500.
+- A resposta do advogado não é gravada em tabela. Só a telemetria vai para `transmissions`, por `governance.record`.
+- Testes com `generation.chat` simulado: uma chamada por treino; `names` com os nomes da sala; as recusas 404, 409, 422 e 503; o filtro de fontes; o `unavailable`.
+- Tela (tarefa seguinte): cada pergunta do bloco "Perguntas do juiz" tem o botão "Treinar resposta". Ele abre um campo de texto com contador de 1500 caracteres e o botão "Enviar ao juiz". O resultado aparece abaixo como "Lacunas da resposta", com as fontes abrindo a peça (`docLink`). O texto do `503` aparece abaixo do botão.
+
+Critérios da tese em rascunho (escritos em 2026-12-05):
+- `HearingPrepIn` ganha `rascunho: str | None`, de 1 a 400 caracteres depois de tirar os espaços. Vale para `POST .../hearing/prep` e `POST .../hearing/simulations`.
+- `dossier(s, record, thesis_ids, rascunho=None)` acrescenta às teses a tese `{"id": "RASCUNHO", "side": <lado do cliente>, "kind": None, "text": <rascunho>, "status": "rascunho"}`, com as listas vazias. Ela não é gravada em `arguments` nem entra no grafo.
+- O rascunho conta no limite de 5 teses. Uma simulação só com o rascunho, sem tese do quadro, é válida. Texto vazio ou com mais de 400 caracteres: 422.
+- Pontos fracos do rascunho: só o código `rascunho`, com o texto "Tese não cadastrada: sem citações, provas nem rebates registrados." Entra na tabela 3.2.
+- A simulação gravada guarda `rascunho` (texto ou `null`), e `theses` continua só com IDs do quadro. `outdated` recalcula o dossiê com o mesmo `rascunho`. Assim, uma simulação com rascunho não fica desatualizada sem motivo.
+- O texto do rascunho entra em `arguments_hash` pelo dossiê. Então a mesma escolha com outro rascunho gera outro job.
+- No roteiro em DOCX, a tese aparece como "Tese em rascunho: <texto>".
+- Testes: prep com rascunho (200 e os dois 422); simulação com rascunho e `generation.chat` simulado (o texto chega ao payload, mascarado pelos `names`); `outdated` falso logo depois de gravar.
+- Tela (tarefa seguinte): na escolha das teses, um campo "Testar tese em rascunho" com contador de 400 caracteres. O rascunho conta no limite de 5 e aparece na preparação com o selo do código `rascunho`.
 
 ## 8. Tarefas de executor da fase 1
 
@@ -227,5 +248,8 @@ Situação em 2026-12-05: T028 está no branch. T027 e T029 voltaram para `todo`
 ## 11. Tarefas de executor da fase 4
 
 1. **Roteiro em DOCX (T033, backend).** Rota e função de `exports.py` com os critérios da fase 4.
-2. **Botão "Baixar roteiro (DOCX)" (frontend).** Fica no resultado e em cada simulação anterior de `hearing.tsx`. Crie depois da T029 e da T033, porque as duas mexem no mesmo arquivo.
-3. **Modo treino** e **tese em rascunho.** Os critérios vêm depois da T029.
+2. **Botão "Baixar roteiro (DOCX)" (T035, frontend).** Fica no resultado e em cada simulação anterior de `hearing.tsx`.
+3. **Modo treino, backend (T036).** Rota, job e `hearing.train`, com os critérios da fase 4.
+4. **Modo treino, tela (T037).** Depende de T035 e T036, porque mexe em `hearing.tsx` e usa a rota nova.
+5. **Tese em rascunho, backend (T038).** `rascunho` em `HearingPrepIn`, no dossiê, na gravação, em `outdated` e no DOCX.
+6. **Tese em rascunho, tela.** Criar depois de T037 e T038, porque também mexe em `hearing.tsx`.

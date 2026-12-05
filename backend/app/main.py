@@ -1357,6 +1357,18 @@ def create_app(db=engine, corpus=None):
         with session() as s:
             return argslib.board(s, room(s, id, actor))
 
+    @app.get("/api/processes/{id}/board.docx", tags=["Processos"])
+    def process_board_docx(id: str, actor: auth.Actor):
+        """Quadro de teses em DOCX, lido de `argslib.board` (a mesma fonte de /board): não chama IA nem rede. Sala sem
+        acesso: 404. Propostas não confirmadas ficam de fora."""
+        with session() as s:
+            record = room(s, id, actor)
+            board = argslib.board(s, record)
+            titles = {doc["id"]: doc["title"] for doc in cases.ordered(s, record)}
+        body = exports.theses_board(record, board, titles, today())
+        return Response(body, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        headers={"Content-Disposition": f'attachment; filename="quadro-{id}.docx"'})
+
     @app.post("/api/processes/{id}/arguments", tags=["Processos"], status_code=201)
     def create_argument(id: str, data: ArgumentIn, actor: auth.Actor):
         """Tese cadastrada à mão. Já nasce confirmada e entra no grafo."""

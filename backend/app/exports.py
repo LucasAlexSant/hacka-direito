@@ -5,6 +5,8 @@
   (vermelho riscado para o que sai, azul sublinhado para o que entra).
 - Roteiro de audiência: a simulação gravada (teses, roteiro, perguntas do juiz, pontos fracos e contra-argumentos),
   com as fontes de cada item. Lê só a simulação: não chama IA nem rede.
+- Quadro de teses: o quadro da sala (`arguments.board`), com colunas por lado do cliente ou teses por polo, citações,
+  provas e motivos. Lê só o quadro: não chama IA nem rede.
 
 Os textos saem do registro da revisão, não de nova geração. Os documentos são rascunhos para o responsável:
 não substituem a análise jurídica nem a assinatura.
@@ -177,4 +179,63 @@ def hearing_script(room, simulation, titles):
     footer = document.sections[0].footer
     footer.is_linked_to_previous = False
     footer.paragraphs[0].text = " ".join([HEARING_FOOTER, *([SYNTHETIC] if room.get("synthetic") else [])])
+    return _bytes(document)
+
+
+BOARD_FOOTER = "Rascunho para revisão do advogado. Não substitui a análise jurídica."
+BOARD_COLUMNS = (("favor", "A favor"), ("contra", "Contra"), ("em_disputa", "Em disputa"), ("sem_resposta", "Sem resposta"))
+BOARD_SIDES = ("Polo ativo", "Polo passivo")
+EMPTY_COLUMN = "Nenhuma tese nesta coluna."
+EMPTY_SIDE = "Nenhuma tese confirmada neste polo."
+
+
+def _thesis(document, arg, reasons, titles):
+    """Uma tese do quadro: texto, tipo, status, citações, provas e, nas colunas, os motivos."""
+    document.add_paragraph().add_run(arg["text"]).bold = True
+    document.add_paragraph(f"Tipo: {arg['kind']}. Status: {arg['status']}.")
+    citations = arg.get("citations") or []
+    document.add_paragraph("Citações: " + ("; ".join(citations) if citations else "nenhuma."))
+    proofs = arg.get("evidence") or []
+    if not proofs:
+        document.add_paragraph("Provas: nenhuma indicada.")
+    for proof in proofs:
+        piece = titles.get(proof["document"], proof["document"])
+        document.add_paragraph(f"Prova: {piece}, {proof['section']}: {proof['excerpt']}", style="List Bullet")
+    for reason in reasons or []:
+        document.add_paragraph(f"Motivo: {reason}", style="List Bullet")
+
+
+def theses_board(room, board, titles, reference_date):
+    """Quadro de teses a partir de `arguments.board`, a mesma fonte da tela. Com lado do cliente, as colunas a favor,
+    contra, em disputa e sem resposta, cada tese com os motivos da coluna. Sem lado do cliente, as teses por polo.
+    Propostas não confirmadas não entram: `board` já as deixa de fora. `titles` mapeia o ID de cada peça para o título.
+    Rodapé: em sala sintética, também 'Dados sintéticos.'"""
+    client = board.get("client")
+    document = Document()
+    document.add_heading("Quadro de teses", level=1)
+    document.add_paragraph(f"Sala {room.get('number') or 'sem número CNJ'} · {room.get('title', '')}.")
+    date = "/".join(reversed(reference_date.split("-")))
+    document.add_paragraph(f"Data: {date}. Lado do cliente: {client or 'não definido'}.")
+    if board.get("notice"):
+        document.add_paragraph(board["notice"])
+    if client:
+        for key, heading in BOARD_COLUMNS:
+            document.add_heading(heading, level=2)
+            entries = board["columns"][key]
+            if not entries:
+                document.add_paragraph(EMPTY_COLUMN)
+            for entry in entries:
+                _thesis(document, entry["argument"], entry["reasons"], titles)
+    else:
+        for side in BOARD_SIDES:
+            document.add_heading(side, level=2)
+            theses = board["by_side"][side]
+            if not theses:
+                document.add_paragraph(EMPTY_SIDE)
+            for arg in theses:
+                _thesis(document, arg, None, titles)
+
+    footer = document.sections[0].footer
+    footer.is_linked_to_previous = False
+    footer.paragraphs[0].text = " ".join([BOARD_FOOTER, *([SYNTHETIC] if room.get("synthetic") else [])])
     return _bytes(document)

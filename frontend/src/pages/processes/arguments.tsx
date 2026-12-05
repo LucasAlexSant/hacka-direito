@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import { Check, Pencil, Trash2, X } from 'lucide-react'
-import { useDataState } from '../../lib/api'
+import { Check, FileText, Pencil, Trash2, X } from 'lucide-react'
+import { download, useDataState } from '../../lib/api'
 import type { Row } from '../../lib/utils'
 import type { Argument, Board, CaseDocument, Column, DocLink, Kind, Run, Ruling, Tone } from '../../lib/types'
 import { Badge, Button, Field, Hint, IconButton, Notice, Segmented, Select, SectionTitle, Skeleton, linkClass } from '../../components/ui'
@@ -45,7 +45,8 @@ export function ArgumentsPanel({item, pieces, docLink, revision, busy, run, edit
     <Segmented label="Visão das teses" value={view} onChange={v => setView(v as ArgumentsView)}
       options={[['quadro', 'Quadro'], ['simulador', 'Simulador']]}/>
     {view === 'simulador' ? <HearingPanel processId={item.id} client={board.client} theses={clientTheses} edit={edit} docLink={docLink}/> : <>
-      {board.notice && <ClientNotice base={base} busy={busy} run={run} notice={board.notice}/>}
+      <div className="flex justify-end"><BoardButton processId={item.id}/></div>
+      {board.notice &&<ClientNotice base={base} busy={busy} run={run} notice={board.notice}/>}
       {board.proposals.length > 0 && <Proposals proposals={board.proposals} shared={shared}/>}
       {cols ? <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
         {columnTitles.map(([key, title]) => <section key={key} aria-label={title} className="min-w-0 space-y-3">
@@ -64,6 +65,24 @@ export function ArgumentsPanel({item, pieces, docLink, revision, busy, run, edit
         })}
       </div>}
     </>}
+  </div>
+}
+
+/** Baixa o quadro de teses em DOCX (`docs/specs/escritorio-visao.md`, lacuna L13a). Falha do download aparece abaixo do botão. */
+function BoardButton({processId}: {processId: string}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function save() {
+    setBusy(true); setError('')
+    try {
+      await download('/processes/' + encodeURIComponent(processId) + '/board.docx', 'quadro-' + processId + '.docx')
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {setBusy(false)}
+  }
+  return <div className="space-y-1">
+    <Button size="sm" disabled={busy} onClick={save}><FileText size={15} aria-hidden="true"/>Baixar quadro (DOCX)</Button>
+    {error && <p role="alert" className="text-xs text-danger">{error}</p>}
   </div>
 }
 

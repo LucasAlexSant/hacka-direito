@@ -252,4 +252,6 @@ Situação em 2026-12-05: T028 está no branch. T027 e T029 voltaram para `todo`
 3. **Modo treino, backend (T036).** Rota, job e `hearing.train`, com os critérios da fase 4.
 4. **Modo treino, tela (T037).** Depende de T035 e T036, porque mexe em `hearing.tsx` e usa a rota nova.
 5. **Tese em rascunho, backend (T038).** `rascunho` em `HearingPrepIn`, no dossiê, na gravação, em `outdated` e no DOCX.
-6. **Tese em rascunho, tela.** Criar depois de T037 e T038, porque também mexe em `hearing.tsx`.
+6. **Tese em rascunho, tela (T040).** Criada em 2026-12-05, depois de T037 e T038, porque também mexe em `hearing.tsx`.
+
+Situação em 2026-12-05: T033 a T039 estão no branch. Com a T040, a fase 4 termina. A fase 5 será especificada pela T044 (planejador). A recomendação é começar pela comparação de duas simulações, sem IA, e depois pela réplica da parte contrária no modo treino.

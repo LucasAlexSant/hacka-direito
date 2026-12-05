@@ -143,6 +143,8 @@ Atualização em 2026-12-05: a tarefa 4 foi feita na T020. A tarefa 5 está na f
 
 Atualização em 2026-12-05 (planejador, manhã): T033 entregou o dossiê da audiência em DOCX (onda 3, item 1, parte b). O quadro de teses em DOCX (L13a) está na fila como T039, com a mesma organização da tela (`argslib.board`). O relatório da sala (L13c) vem depois dela e reaproveita o mesmo módulo.
 
+Atualização em 2026-12-05 (planejador, manhã, segunda rodada): T039 está no branch. O botão do quadro em DOCX na aba Teses é a T041. O relatório da sala (L13c) é a T042, no backend, com as seções Ficha, Situação, Prazos abertos e Pendências. O botão dele na atualização ao cliente (`ClientNotice.tsx`) é a T043.
+
 1. Onda 1, item 2: `backend/app/tasks.py` (função `agenda`), a rota em `main.py` e `backend/tests/test_agenda.py`.
 2. Onda 1, item 3: a página `frontend/src/pages/Agenda.tsx`, a entrada em `catalog.ts` e a ligação em `App.tsx`.
 3. Onda 1, item 5: as seções do menu em `catalog.ts`. Só reordena e renomeia, sem tirar nenhuma página.

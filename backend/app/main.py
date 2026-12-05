@@ -1010,21 +1010,36 @@ def create_app(db=engine, corpus=None):
 
     @app.get("/api/processes/{id}/hearing/simulations", tags=["Processos"])
     def list_simulations(id: str, actor: auth.Actor):
-        """Simulações da sala, a mais recente primeiro."""
+        """Simulações da sala, a mais recente primeiro. `outdated` indica que as peças ou as teses escolhidas mudaram
+        desde a simulação (`hearing.outdated`)."""
         with session() as s:
-            room(s, id, actor)
-            rows = [row for row in s.all("hearing_simulations") if row["process"] == id]
+            record = room(s, id, actor)
+            rows = [{**row, "outdated": hearing.outdated(s, record, row)}
+                    for row in s.all("hearing_simulations") if row["process"] == id]
         return sorted(rows, key=lambda row: (row["date"], row.get("created", 0)), reverse=True)
 
     @app.get("/api/processes/{id}/hearing/simulations/{sim}", tags=["Processos"])
     def get_simulation(id: str, sim: str, actor: auth.Actor):
-        """Uma simulação da sala."""
+        """Uma simulação da sala, com `outdated`."""
         with session() as s:
-            room(s, id, actor)
+            record = room(s, id, actor)
             row = s.get("hearing_simulations", sim)
-        if not row or row["process"] != id:
-            raise HTTPException(404, "Simulação não encontrada nesta sala.")
-        return row
+            if not row or row["process"] != id:
+                raise HTTPException(404, "Simulação não encontrada nesta sala.")
+            return {**row, "outdated": hearing.outdated(s, record, row)}
+
+    @app.delete("/api/processes/{id}/hearing/simulations/{sim}", tags=["Processos"])
+    def delete_simulation(id: str, sim: str, actor: auth.Actor):
+        """Apaga uma simulação da sala. Pode quem a criou; os outros precisam de `process:write` na sala (403 sem
+        isso). Simulação de outra sala ou inexistente: 404."""
+        with session(True) as s:
+            row = s.get("hearing_simulations", sim)
+            if not row or row["process"] != id:
+                raise HTTPException(404, "Simulação não encontrada nesta sala.")
+            room(s, id, actor, write=row["actor"] != actor)
+            s.drop("hearing_simulations", sim)
+            s.audit("Simulação removida", id, actor, sim)
+            return {"id": sim, "removed": True}
 
     @app.post("/api/processes/{id}/documents/{doc}/digest", tags=["Processos"], status_code=202)
     def digest_piece(id: str, doc: str, actor: auth.Actor):

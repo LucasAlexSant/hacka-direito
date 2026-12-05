@@ -14,7 +14,7 @@ from sqlalchemy import create_engine
 from backend.app import auth, generation, hearing, llm
 from backend.app.main import create_app
 from backend.app.processes import mask_names, meta
-from backend.app.store import Store
+from backend.app.store import ROOT, Store
 
 INCIDENT = "A ré comunicou o incidente com atraso."
 FINE = "A cláusula de multa é abusiva."
@@ -378,3 +378,96 @@ def test_mesma_entrada_reaproveita_o_job_e_as_consultas_devolvem_a_simulacao(cli
     listed = client.get(f"/api/processes/{pid}/hearing/simulations").json()
     assert [row["id"] for row in listed] == [newer["id"], result["id"]]
     assert len(model.calls) == 2 + 3 * 1 + 2 + 3 * 2
+
+
+# ---------------------------------------------------------------- desatualizada e exclusão (T027, fase 3)
+
+
+def simulate_once(client, monkeypatch, pid, ids):
+    """Simula as teses `ids` com o modelo simulado e devolve a simulação gravada pelo job."""
+    monkeypatch.setenv("NEURALAKE_API_KEY", "test-key")
+    monkeypatch.setenv("LEXGRAPH_APPROVED_PROVIDERS", "neuralake")
+    monkeypatch.setattr(generation, "chat", Model())
+    response = submit(client, pid, ids)
+    assert response.status_code == 202, response.text
+    return wait_job(client, response.json())
+
+
+def attach_piece(client, pid):
+    """Peça nova na sala: o fixture de exemplo com uma linha a mais, para não ser tomada como duplicada."""
+    content = (ROOT / "data/fixtures/processo-exemplo.md").read_bytes() + b"\n\nJuntada sintetica posterior.\n"
+    response = client.post(f"/api/processes/{pid}/documents", files={"file": ("juntada.md", content, "text/markdown")})
+    assert response.status_code == 200, response.text
+
+
+def test_outdated_falso_logo_apos_simular_e_verdadeiro_depois_de_anexar_peca(client, monkeypatch):
+    pid, ids = scenario(client)
+    sim = simulate_once(client, monkeypatch, pid, [ids["incident"]])
+    assert client.get(f"/api/processes/{pid}/hearing/simulations").json()[0]["outdated"] is False
+    assert client.get(f"/api/processes/{pid}/hearing/simulations/{sim['id']}").json()["outdated"] is False
+    attach_piece(client, pid)
+    assert client.get(f"/api/processes/{pid}/hearing/simulations").json()[0]["outdated"] is True
+    assert client.get(f"/api/processes/{pid}/hearing/simulations/{sim['id']}").json()["outdated"] is True
+
+
+def test_ordem_de_selecao_das_teses_nao_deixa_simulacao_desatualizada(client, monkeypatch):
+    pid, ids = scenario(client)
+    # Ordem inversa à dos IDs: o hash das teses não depende da ordem em que foram escolhidas.
+    reverse = sorted([ids["incident"], ids["fine"]], reverse=True)
+    simulate_once(client, monkeypatch, pid, reverse)
+    assert client.get(f"/api/processes/{pid}/hearing/simulations").json()[0]["outdated"] is False
+
+
+def test_outdated_verdadeiro_depois_de_editar_tese_escolhida(client, monkeypatch):
+    pid, ids = scenario(client)
+    sim = simulate_once(client, monkeypatch, pid, [ids["incident"]])
+    # Tese que não foi escolhida: editá-la não muda a simulação.
+    assert client.patch(f"/api/arguments/{ids['interest']}", json={"text": INTEREST + " Pedido reiterado."}
+                        ).status_code == 200
+    assert client.get(f"/api/processes/{pid}/hearing/simulations/{sim['id']}").json()["outdated"] is False
+    response = client.patch(f"/api/arguments/{ids['incident']}",
+                            json={"text": "A ré comunicou o incidente dentro do prazo."})
+    assert response.status_code == 200, response.text
+    assert client.get(f"/api/processes/{pid}/hearing/simulations").json()[0]["outdated"] is True
+    assert client.get(f"/api/processes/{pid}/hearing/simulations/{sim['id']}").json()["outdated"] is True
+
+
+def test_delete_403_para_quem_nao_pode_editar_a_sala(client, monkeypatch):
+    pid, ids = scenario(client)
+    sim = simulate_once(client, monkeypatch, pid, [ids["incident"]])
+    assert client.put(f"/api/processes/{pid}/members", json={"members": ["felipe"]}).status_code == 200
+    felipe = {"Authorization": "Bearer " + auth.issue("felipe")}
+    denied = client.delete(f"/api/processes/{pid}/hearing/simulations/{sim['id']}", headers=felipe)
+    assert denied.status_code == 403, denied.text
+    assert client.get(f"/api/processes/{pid}/hearing/simulations/{sim['id']}").status_code == 200
+
+
+def test_delete_404_para_simulacao_de_outra_sala_ou_inexistente(client, monkeypatch):
+    pid, ids = scenario(client)
+    sim = simulate_once(client, monkeypatch, pid, [ids["incident"]])
+    other = client.post("/api/processes/rooms", json={"title": "Sala sintética de outro processo", "members": [],
+                                                       "secret": False})
+    assert other.status_code == 201, other.text
+    wrong_room = client.delete(f"/api/processes/{other.json()['id']}/hearing/simulations/{sim['id']}")
+    assert wrong_room.status_code == 404, wrong_room.text
+    missing = client.delete(f"/api/processes/{pid}/hearing/simulations/SIM-inexistente")
+    assert missing.status_code == 404, missing.text
+    assert client.get(f"/api/processes/{pid}/hearing/simulations/{sim['id']}").status_code == 200
+
+
+def test_delete_pelo_criador_remove_e_get_por_id_responde_404(client, monkeypatch):
+    pid, ids = scenario(client)
+    sim = simulate_once(client, monkeypatch, pid, [ids["incident"]])
+    response = client.delete(f"/api/processes/{pid}/hearing/simulations/{sim['id']}")
+    assert response.status_code == 200, response.text
+    assert client.get(f"/api/processes/{pid}/hearing/simulations/{sim['id']}").status_code == 404
+    assert client.get(f"/api/processes/{pid}/hearing/simulations").json() == []
+
+
+def test_perfil_com_process_write_apaga_simulacao_de_outro_autor(client, monkeypatch):
+    pid, ids = scenario(client)
+    sim = simulate_once(client, monkeypatch, pid, [ids["incident"]])
+    ricardo = {"Authorization": "Bearer " + auth.issue("ricardo")}
+    response = client.delete(f"/api/processes/{pid}/hearing/simulations/{sim['id']}", headers=ricardo)
+    assert response.status_code == 200, response.text
+    assert client.get(f"/api/processes/{pid}/hearing/simulations/{sim['id']}").status_code == 404

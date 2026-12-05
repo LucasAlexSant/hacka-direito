@@ -11,7 +11,7 @@ import hashlib
 import json
 
 from . import arguments as argslib, consistency, generation
-from .processes import JUDGE_PIECES, UploadError, case_law, mask_names, meta, ordered, room_sources
+from .processes import JUDGE_PIECES, UploadError, case_law, mask_names, meta, ordered, room_sources, snapshot
 from .store import normalize
 
 MAX_CHOSEN = 5
@@ -163,9 +163,24 @@ PROMPT_VERSION = "simulador-2026-12-05"
 
 
 def arguments_hash(dossier):
-    """Hash do lado do cliente, das teses escolhidas e das teses da parte contrária, como o modelo as recebe."""
-    payload = [dossier["client"], dossier["theses"], dossier["opposing"]]
+    """Hash do lado do cliente, das teses escolhidas e das teses da parte contrária, como o modelo as recebe. A ordem
+    da lista não entra: a mesma escolha de teses dá o mesmo hash, qualquer que tenha sido a ordem de seleção."""
+    payload = [dossier["client"], sorted(dossier["theses"], key=lambda t: t["id"]),
+               sorted(dossier["opposing"], key=lambda t: t["id"])]
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def outdated(s, record, row):
+    """Simulação desatualizada: as peças da sala mudaram desde a simulação, ou as teses escolhidas mudaram (texto, tipo,
+    premissas, provas, rebates, status ou decisão) ou deixaram de poder ser simuladas (apagadas, não confirmadas ou de
+    outro polo). As peças são comparadas com `snapshot`, como nas análises."""
+    if snapshot(ordered(s, record)) != row["snapshot"]:
+        return True
+    try:
+        current = dossier(s, record, row["theses"])
+    except UploadError:
+        return True
+    return arguments_hash(current) != row["arguments_hash"]
 
 
 MAX_ATTACKS = 4

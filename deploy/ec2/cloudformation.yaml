@@ -1,0 +1,135 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  LexGraph numa EC2 Ubuntu 24.04 com Docker Compose. Cria security group (80 e 443), Elastic IP, papel para o
+  Session Manager e a instancia, que clona o repositorio e roda deploy/ec2/deploy.sh. HTTPS automatico em <ip>.sslip.io.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: {default: Aplicacao}
+        Parameters: [ChaveNeuralake, Repositorio, Ramo]
+      - Label: {default: Instancia}
+        Parameters: [TipoInstancia, Disco, ParDeChaves, OrigemSSH, Imagem]
+
+Parameters:
+  ChaveNeuralake:
+    Type: String
+    NoEcho: true
+    Default: ''
+    Description: NEURALAKE_API_KEY (respostas de IA). Vazio sobe sem IA; da para preencher depois no .env.
+  Repositorio:
+    Type: String
+    Default: https://github.com/LucasAlexSant/hacka-direito.git
+    Description: Repositorio publico a clonar.
+  Ramo:
+    Type: String
+    Default: main
+  TipoInstancia:
+    Type: String
+    Default: t3.large
+    AllowedValues: [t3.medium, t3.large, t3.xlarge, m7i.large, m7i.xlarge]
+    Description: t3.large (2 vCPU, 8 GB) e o recomendado por causa do acervo de 1 GB.
+  Disco:
+    Type: Number
+    Default: 40
+    MinValue: 20
+    Description: Tamanho do disco em GB.
+  ParDeChaves:
+    Type: String
+    Default: ''
+    Description: (Opcional) Nome de um key pair existente para SSH. Vazio = acesso so pelo Session Manager.
+  OrigemSSH:
+    Type: String
+    Default: 0.0.0.0/0
+    Description: Faixa liberada na porta 22 (so vale com key pair). Prefira o seu IP, ex. 200.100.50.25/32.
+  Imagem:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+    Description: AMI do Ubuntu 24.04 (parametro publico da Canonical; nao precisa mudar).
+
+Conditions:
+  ComChave: !Not [!Equals [!Ref ParDeChaves, '']]
+
+Resources:
+  Grupo:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: LexGraph - HTTP e HTTPS publicos, SSH opcional
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0}
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+        - !If
+          - ComChave
+          - {IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref OrigemSSH}
+          - !Ref AWS::NoValue
+      Tags: [{Key: Name, Value: lexgraph}]
+
+  Papel:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: ec2.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  Perfil:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref Papel]
+
+  IpFixo:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags: [{Key: Name, Value: lexgraph}]
+
+  Servidor:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref Imagem
+      InstanceType: !Ref TipoInstancia
+      KeyName: !If [ComChave, !Ref ParDeChaves, !Ref AWS::NoValue]
+      IamInstanceProfile: !Ref Perfil
+      SecurityGroupIds: [!GetAtt Grupo.GroupId]
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: {VolumeSize: !Ref Disco, VolumeType: gp3, DeleteOnTermination: true}
+      Tags: [{Key: Name, Value: lexgraph}]
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          # Roda uma vez, no primeiro boot. Acompanhe com: sudo tail -f /var/log/lexgraph-deploy.log
+          exec >> /var/log/lexgraph-deploy.log 2>&1
+          set -eu
+          echo 'DPkg::Lock::Timeout "900";' > /etc/apt/apt.conf.d/99lexgraph-lock
+          command -v git || apt-get install -y git
+          git clone --depth 1 --branch '${Ramo}' '${Repositorio}' /opt/lexgraph
+          cd /opt/lexgraph
+          # O Elastic IP e associado logo depois do boot: o IP vai fixo para o dominio sslip.io sair certo.
+          IP_PUBLICO='${IpFixo}' NEURALAKE_API_KEY='${ChaveNeuralake}' bash deploy/ec2/deploy.sh
+          echo "LEXGRAPH PRONTO"
+
+  Associacao:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      AllocationId: !GetAtt IpFixo.AllocationId
+      InstanceId: !Ref Servidor
+
+Outputs:
+  Endereco:
+    Description: Endereco da aplicacao (fica no ar 8 a 15 minutos depois de a pilha terminar).
+    Value: !Sub
+      - https://${Tracos}.sslip.io
+      - {Tracos: !Join ['-', !Split ['.', !Ref IpFixo]]}
+  EnderecoHttp:
+    Description: Alternativa sem HTTPS, se o certificado nao sair.
+    Value: !Sub http://${IpFixo}
+  Terminal:
+    Description: Terminal no navegador (Session Manager). Depois rode sudo tail -f /var/log/lexgraph-deploy.log
+    Value: !Sub https://${AWS::Region}.console.aws.amazon.com/systems-manager/session-manager/${Servidor}?region=${AWS::Region}
+  Instancia:
+    Value: !Ref Servidor

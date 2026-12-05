@@ -12,3 +12,7 @@ data/leis
 data/leis.duckdb*
 data/*.sqlite*
 scripts
+data/acervo
+data/logs-dev
+backups
+deploy

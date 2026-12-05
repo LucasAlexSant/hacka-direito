@@ -9,3 +9,6 @@ dist/
 # Acervo ctresb/leis (clone parcial) e índice DuckDB gerado por scripts/importar-leis
 data/leis/
 data/leis.duckdb*
+# Implantação na EC2: acervo baixado pelo deploy/ec2/deploy.sh e cópias do estado
+data/acervo/
+backups/

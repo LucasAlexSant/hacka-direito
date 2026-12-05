@@ -1,0 +1,17 @@
+# Proxy na frente da API. SITE vem de DOMINIO no .env:
+# - vazio  -> ":80", só HTTP no IP da instância;
+# - domínio (ex.: 3-90-12-7.sslip.io) -> HTTPS com certificado automático (Let's Encrypt) e redirecionamento de HTTP.
+{$SITE} {
+	# Compressão só para a interface e o JSON: o fluxo de eventos das tarefas (text/event-stream) passa sem buffer.
+	encode zstd gzip {
+		match {
+			header Content-Type text/html*
+			header Content-Type text/css*
+			header Content-Type text/javascript*
+			header Content-Type application/javascript*
+			header Content-Type application/json*
+			header Content-Type image/svg+xml*
+		}
+	}
+	reverse_proxy api:8000
+}

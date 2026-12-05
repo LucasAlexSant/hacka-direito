@@ -1,0 +1,40 @@
+# Produção numa EC2, somado ao docker-compose.yml da raiz:
+#   docker compose -f docker-compose.yml -f deploy/ec2/docker-compose.ec2.yml up -d --build
+# (o deploy/ec2/deploy.sh já chama assim). Caminhos relativos partem da raiz do repositório.
+#
+# - caddy: única porta pública (80 e 443). HTTPS automático quando DOMINIO está no .env.
+# - api: continua só em 127.0.0.1:8000; lê o acervo de data/acervo/leis.duckdb, montado só leitura.
+#   Sem o arquivo, a API sobe normalmente e o acervo fica indisponível.
+services:
+  api:
+    environment:
+      LEXGRAPH_CORPUS: /app/corpus/leis.duckdb
+    volumes:
+      - ./data/acervo:/app/corpus:ro
+    restart: always
+    logging: &logs
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  caddy:
+    image: caddy:2
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE: ${DOMINIO:-:80}
+    volumes:
+      - ./deploy/ec2/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: always
+    logging: *logs
+
+volumes:
+  caddy-data:
+  caddy-config:

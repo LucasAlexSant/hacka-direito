@@ -1,0 +1,6 @@
+# Scripts e configurações executados no Linux (EC2/contêiner) precisam de LF mesmo vindos do Windows.
+*.sh text eol=lf
+Dockerfile text eol=lf
+Caddyfile text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

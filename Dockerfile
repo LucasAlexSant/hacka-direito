@@ -23,9 +23,12 @@ COPY --from=web /src/frontend/dist frontend/dist
 COPY --from=web /src/frontend/node_modules/swagger-ui-dist frontend/node_modules/swagger-ui-dist
 RUN groupadd --system lexgraph \
     && useradd --system --gid lexgraph --home /app lexgraph \
-    && mkdir -p /app/state \
-    && chown -R lexgraph:lexgraph /app/state
+    && mkdir -p /app/state /app/.duckdb \
+    && chown -R lexgraph:lexgraph /app/state /app/.duckdb
 USER lexgraph
+# Extensão de busca BM25 do DuckDB baixada no build, para o acervo (montado só leitura) não depender da rede ao abrir.
+ENV HOME=/app
+RUN python -c "import duckdb; duckdb.sql('INSTALL fts')"
 VOLUME ["/app/state"]
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

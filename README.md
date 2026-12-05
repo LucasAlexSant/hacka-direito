@@ -115,6 +115,7 @@ A análise de consistência roda como tarefa, e a API responde `202` com o ident
 - `.github/workflows/ci.yml`: `ruff check backend`, `pytest backend/tests`, `npm run build` (verificação de tipos e build) e a construção da imagem Docker, com teste de saúde da API.
 - `Dockerfile`: build em dois estágios. Um estágio compila a interface com Node. A imagem Python serve a API, a interface em `/` e o Swagger em `/docs`, com usuário sem privilégios e estado no volume `/app/state`.
 - `docker-compose.yml`: um serviço, `api`, com o volume `lexgraph-state`. Não há Postgres, worker separado nem OCR nesta entrega.
+- `deploy/ec2/`: implantação numa EC2 da AWS. Há um template CloudFormation (sem SSH) e o `deploy.sh`, que instala o Docker, gera o `.env`, baixa o acervo e sobe a API atrás do Caddy, com HTTPS automático. O passo a passo está em [deploy/ec2/README.md](deploy/ec2/README.md).
 
 ## Arquitetura
 

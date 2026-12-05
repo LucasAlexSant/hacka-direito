@@ -2,13 +2,23 @@ import { useState, type ReactNode } from 'react'
 import { ArrowRight, Check } from 'lucide-react'
 import { useData } from '../../lib/api'
 import { areas, phaseLabel, risks } from '../../lib/catalog'
-import type { Board, CaseDocument, DocLink, PartySide, Readiness, Run, Task } from '../../lib/types'
+import type { Board, CaseDocument, DocLink, Pendencia, PartySide, Readiness, Run, Task } from '../../lib/types'
 import { brl, day, plural, type Row } from '../../lib/utils'
 import { LegalAlert } from '../../components/Legal'
 import { Badge, Button, Hint, Notice, SectionTitle } from '../../components/ui'
 import { FilePicker } from './AttachDocument'
 import { PieceTag, pieceLabel } from './CaseFiles'
 import { NotesPanel } from './notes'
+
+const TAB_NAMES: Record<string, string> = {painel: 'Painel', andamento: 'Andamento', teses: 'Teses', analises: 'Análises',
+  prazos: 'Prazos', fundamentos: 'Fundamentos', relacoes: 'Relações'}
+
+/** Texto do botão de uma pendência: a aba que ela abre, ou a ação própria quando o Painel resolve sozinho. */
+function actionText(p: Pendencia) {
+  if (p.code === 'ficha_incompleta') return 'Ver checklist'
+  if (p.code === 'peca_nao_conferida') return 'Conferir peças'
+  return `Abrir ${TAB_NAMES[p.tab] ?? p.tab}`
+}
 
 /** Painel da sala: o que falta, o que exige atenção agora, as teses sem resposta, os pedidos e a ficha do caso.
  * Tudo vem do servidor; a tela só organiza e leva a cada ação. */
@@ -20,6 +30,7 @@ export function OverviewPanel({item, tasks, pieces, docLink, revision, busy, run
   const base = '/processes/' + encodeURIComponent(item.id)
   const readiness: Readiness = item.readiness || {done: 0, total: 0, items: []}
   const situation = item.situation
+  const pendencias: Pendencia[] = item.pendencias || []
   const clientSide = (item.client?.side || '') as PartySide | ''
   const board = useData<Board | null>(clientSide ? base + '/board' : '', null, revision)
   const docs: CaseDocument[] = item.case_documents || []
@@ -33,6 +44,17 @@ export function OverviewPanel({item, tasks, pieces, docLink, revision, busy, run
   const hide = () => {
     window.localStorage.setItem(hideKey, '1')
     setHidden(true)
+  }
+  /** O checklist "Complete a sala" fica neste Painel: a pendência de ficha só leva até ele, sem repetir os itens. */
+  const revealChecklist = () => {
+    setHidden(false)
+    window.localStorage.removeItem(hideKey)
+    window.setTimeout(() => document.getElementById('checklist-title')?.scrollIntoView({block: 'center', behavior: 'smooth'}), 0)
+  }
+  const resolve = (p: Pendencia) => {
+    if (p.code === 'ficha_incompleta') return revealChecklist()
+    if (p.code === 'peca_nao_conferida' && firstUnreviewed) return openPiece(firstUnreviewed.id)
+    go(p.tab)
   }
 
   const openTasks = tasks.filter(t => t.status === 'aberta')
@@ -72,6 +94,19 @@ export function OverviewPanel({item, tasks, pieces, docLink, revision, busy, run
 
   return <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
     <div className="min-w-0 space-y-8">
+      <section aria-labelledby="pendencias-title" className="space-y-3 rounded-2xl bg-sunk/50 p-5 ring-1 ring-line">
+        <SectionTitle count={pendencias.length}><span id="pendencias-title">Pendências</span></SectionTitle>
+        {pendencias.length ? <ul className="divide-y divide-line">{pendencias.map(p => <li key={p.code}
+          className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm">
+          <span className="text-ink-2">{p.label}</span>
+          <div className="flex items-center gap-3">
+            <span className="text-xs font-medium text-mute tabular-nums">{p.count}</span>
+            <Button size="sm" variant="secondary" onClick={() => resolve(p)}>{actionText(p)}</Button>
+          </div>
+        </li>)}</ul>
+          : <Notice tone="ok" icon={<Check size={16} aria-hidden="true"/>}>Sem pendências</Notice>}
+      </section>
+
       {pending.length > 0 && !hidden && <section aria-labelledby="checklist-title" className="space-y-4 rounded-2xl bg-brand-soft/30 p-5 ring-1 ring-brand/15">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 id="checklist-title" className="text-[15px] font-semibold text-ink">Complete a sala</h3>

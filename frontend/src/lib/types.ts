@@ -28,12 +28,14 @@ export type Situation = {phase: string | null; phase_hint: {phase: string; reaso
   last_event: {date: string; text: string; source: string; document: string | null} | null
   theses: Record<Column, number> | null; proposals: {tasks: number; arguments: number}}
 export type Readiness = {done: number; total: number; items: {key: string; label: string; done: boolean}[]}
+/** Pendência da sala (`processes.pendencias`, sem IA): `tab` é a aba da sala que a resolve; `ids` lista os registros envolvidos. */
+export type Pendencia = {code: string; label: string; count: number; tab: string; ids: string[]}
 export type CaseDocument = {id: string; title: string; piece: string; side: Side | null; filed: string | null
   format: string; pages: number | null; chars: number; alerts: number; synthetic?: boolean; reviewed: boolean
   summary?: {answer: string; date: string} | null}
 export type Room = Row & {id: string; number: string | null; title: string; court: string | null
   client: {side: 'Polo ativo' | 'Polo passivo' | null; party: string | null}; secret: boolean
-  members: string[]; documents: string[]; case_documents: CaseDocument[]; consistency_outdated?: boolean}
+  members: string[]; documents: string[]; case_documents: CaseDocument[]; consistency_outdated?: boolean; pendencias: Pendencia[]}
 export type Run = (path: string, payload: object | FormData, label: string, method?: 'DELETE' | 'PATCH' | 'PUT')
   => Promise<Row | undefined>
 

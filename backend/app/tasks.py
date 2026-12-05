@@ -5,7 +5,7 @@ webhook, sem nome de parte."""
 from datetime import date
 from uuid import uuid4
 
-from . import notify, prazos
+from . import notify, prazos, processes as cases
 from .store import normalize, today
 
 UNITS = ("dias úteis", "dias corridos")
@@ -111,6 +111,41 @@ def tasks_of(s, record):
                      "overdue": bool(open_due and t["due"] < reference),
                      "soon": bool(open_due and t["due"] <= limit)})
     return sorted(rows, key=lambda t: (t.get("due") is None, t.get("due") or "", t["id"]))
+
+
+AGENDA_BANDS = ("vencidas", "hoje", "proximos", "depois", "sem_vencimento")
+
+
+def band(task, reference):
+    """Faixa da agenda de uma tarefa aberta: vencidas, hoje, próximos (até o horizonte do aviso), depois ou sem
+    vencimento. Usa as marcas `overdue` e `soon` de `tasks_of`."""
+    if task.get("overdue"):
+        return "vencidas"
+    if task.get("due") == reference:
+        return "hoje"
+    if task.get("soon"):
+        return "proximos"
+    if task.get("due"):
+        return "depois"
+    return "sem_vencimento"
+
+
+def agenda(s, actor, mine=False):
+    """Agenda do escritório: tarefas abertas de todas as salas que o ator vê, por vencimento (sem vencimento no fim).
+    Cada item traz a faixa (`band`) e os dados da sala. `mine` mantém só as tarefas em que o ator é o responsável.
+    Não grava nada e não usa IA."""
+    reference, items = today(), []
+    for record in s.all("processes"):
+        if not cases.can_see(record, actor):
+            continue
+        for task in tasks_of(s, record):
+            if task.get("status") != "aberta" or (mine and task.get("owner") != actor):
+                continue
+            items.append({**task, "process_number": record.get("number"), "process_title": record.get("title"),
+                          "band": band(task, reference)})
+    items.sort(key=lambda t: (t.get("due") is None, t.get("due") or "", t["id"]))
+    counts = {name: sum(1 for item in items if item["band"] == name) for name in AGENDA_BANDS}
+    return {"items": items, "counts": counts}
 
 
 def soon(s, record, task):

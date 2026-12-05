@@ -1052,6 +1052,13 @@ def create_app(db=engine, corpus=None):
         with session() as s:
             return tasklib.tasks_of(s, room(s, id, actor))
 
+    @app.get("/api/agenda", tags=["Processos"])
+    def office_agenda(actor: auth.Actor, mine: bool = Query(False)):
+        """Tarefas abertas de todas as salas que o ator vê, por vencimento, com a faixa de cada uma (`counts`).
+        `mine=true` mantém só as tarefas em que o ator é o responsável. Não grava nada e não usa IA."""
+        with session() as s:
+            return tasklib.agenda(s, actor, mine=mine)
+
     @app.post("/api/processes/{id}/tasks", tags=["Processos"], status_code=201)
     def create_task(id: str, data: TaskIn, actor: auth.Actor):
         """Cria tarefa ou prazo. Com início e quantidade, o vencimento sai da regra do CPC (`computed`)."""

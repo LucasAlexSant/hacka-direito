@@ -6,9 +6,9 @@ import { cn, day } from '../lib/utils'
 import type { ChatTurn, DocLink, QueryEvent, RetrievedContext } from '../lib/types'
 import { MAIN } from '../lib/catalog'
 import { AnswerMarkdown, sourceLink } from '../components/Legal'
-import { Button, Disclosure, IconButton, Notice, Select } from '../components/ui'
+import { Button, Disclosure, IconButton, Notice, PageHeader, Select } from '../components/ui'
 
-export function ContextPanel({questions, guided, docLink, id}: {questions: string[]; guided: boolean; docLink: DocLink; id: string}) {
+export function ContextPanel({questions, guided, docLink, id, nav}: {questions: string[]; guided: boolean; docLink: DocLink; id: string; nav: (page: string) => void}) {
   const [query, setQuery] = useState('')
   const [turns, setTurns] = useState<ChatTurn[]>([])
   const [loading, setLoading] = useState(false)
@@ -70,17 +70,16 @@ export function ContextPanel({questions, guided, docLink, id}: {questions: strin
   }
 
   return <section aria-label="Consultas contextuais" className="flex min-h-[min(560px,calc(100dvh-9rem))] flex-1 flex-col">
-    <div className="flex items-center justify-between gap-3 pb-5">
-      <h1 className="font-display text-3xl font-medium tracking-tight text-ink md:text-[2.25rem]">Consultas</h1>
-      {turns.length > 0 && <Button size="sm" disabled={pending} onClick={() => {setTurns([]); setQuery(''); input.current?.focus()}}>
-        <Plus size={15}/> Nova consulta</Button>}
+    <div className="pb-5">
+      <PageHeader eyebrow="Escritório" title="Consultas" description="Perguntas ao acervo do escritório, com as fontes de cada resposta.">
+        {turns.length > 0 && <Button size="sm" disabled={pending} onClick={() => {setTurns([]); setQuery(''); input.current?.focus()}}>
+          <Plus size={15}/> Nova consulta</Button>}
+      </PageHeader>
     </div>
 
     {!turns.length ? <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center gap-8 py-6">
-      <div className="space-y-3 text-center">
-        <h2 className="font-display text-4xl leading-tight font-medium tracking-tight text-ink md:text-5xl">Pergunte ao acervo jurídico</h2>
-        <p className="text-[15px] text-mute">Consulte contratos, políticas e decisões e abra as fontes da resposta.</p>
-      </div>
+      <Notice tone="brand" action={<Button size="sm" onClick={() => nav('processes')}>Abrir processos</Button>}>
+        Para perguntar sobre um processo, use o chat da sala.</Notice>
       <div className="grid gap-2.5">{questions.slice(0, guided ? 1 : 3).map(q => <button key={q} type="button" onClick={() => ask(q)}
         className="group flex items-center gap-3.5 rounded-xl bg-paper px-4 py-3.5 text-left text-sm text-ink-2 ring-1 ring-line transition duration-200 hover:-translate-y-px hover:text-ink hover:shadow-card hover:ring-brand/30">
         <FileText size={16} aria-hidden="true" className="shrink-0 text-brand"/>

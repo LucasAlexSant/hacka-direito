@@ -206,7 +206,7 @@ export function App() {
           {page === 'decisions' && <Decisions revision={revision} docLink={docLink} roles={roles} open={openReview}/>}
           {page === 'impact' && <Impact revision={revision} busy={!!busy} actor={actor} setActor={switchActor} action={action} docLink={docLink} open={openReview}/>}
           {page === 'context' && <ContextPanel questions={[demo.discovery_question, ...(demo.questions || [])].filter(Boolean)}
-            key={revision} guided={step === 1} docLink={docLink} id={contract}/>}
+            key={revision} guided={step === 1} docLink={docLink} id={contract} nav={nav}/>}
           {page === 'audit' && <Audit revision={revision} busy={!!busy} saveFile={saveFile}/>}
           {page === 'evaluation' && <Evaluation revision={revision} busy={!!busy} run={run}/>}
           {page === 'settings' && <Settings demo={demo} busy={!!busy} reset={resetDemo}/>}

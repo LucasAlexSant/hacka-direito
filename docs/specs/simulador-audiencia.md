@@ -120,6 +120,7 @@ Tabela `hearing_simulations`:
 | `GET /api/processes/{id}/hearing/simulations` | 2 | Lista, a mais recente primeiro, com `outdated` (peças ou teses mudaram desde a simulação) |
 | `GET /api/processes/{id}/hearing/simulations/{sim}` | 2 | Uma simulação |
 | `DELETE /api/processes/{id}/hearing/simulations/{sim}` | 3 | Apaga. Só quem criou ou perfil com permissão de editar a sala |
+| `GET /api/processes/{id}/hearing/simulations/{sim}/compare/{other}` | 5 | Compara duas simulações da sala, sem IA (seção 7, fase 5) |
 
 Acesso: as mesmas regras de `room(s, id, actor)` e de `POST /api/processes/{id}/analyses`. Sala em segredo segue a seção 4.5 de `sala-do-processo.md`.
 
@@ -216,6 +217,60 @@ Critérios da tese em rascunho (escritos em 2026-12-05):
 - Testes: prep com rascunho (200 e os dois 422); simulação com rascunho e `generation.chat` simulado (o texto chega ao payload, mascarado pelos `names`); `outdated` falso logo depois de gravar.
 - Tela (tarefa seguinte): na escolha das teses, um campo "Testar tese em rascunho" com contador de 400 caracteres. O rascunho conta no limite de 5 e aparece na preparação com o selo do código `rascunho`.
 
+### Fase 5: comparação de simulações e réplica no treino
+
+Escrita em 2026-12-05 (T044), depois da T040.
+
+Decisão: a primeira entrega é a comparação de duas simulações, sem IA. A réplica da parte contrária no modo treino vem depois. Motivos:
+- A comparação fecha o ciclo de teste de uma tese: simular, editar a tese ou o rascunho, simular de novo e ver o que mudou. É o objetivo da seção 1.
+- Ela não chama IA. Só lê simulações gravadas: funciona sem provedor aprovado, não custa chamada e não envia dado.
+- O resultado é determinístico, então cada critério tem teste exato.
+- A réplica acrescenta um prompt e uma chamada. Ela reaproveita a rota e o job do modo treino, que já estão no branch.
+- As telas das duas mexem em `hearing.tsx`. Por isso a tela da réplica só entra na fila depois da tela da comparação.
+
+Entrega, cada item em uma tarefa:
+1. Comparação, backend.
+2. Comparação, tela. Depende da 1.
+3. Réplica no treino, backend. Não depende da 1 nem da 2.
+4. Réplica no treino, tela. Entra na fila depois da 2 e da 3.
+
+Critérios da comparação:
+- `hearing.compare(a, b)` é uma função pura em `hearing.py`. Recebe duas linhas de `hearing_simulations` e não lê o `Store`. O corpo não usa `generation`, `llm` nem `httpx` (conferir com grep).
+- `GET /api/processes/{id}/hearing/simulations/{sim}/compare/{other}` devolve a comparação. A rota ordena as duas por `date`: `antes` é a mais antiga e `depois` a mais recente, qualquer que seja a ordem na URL.
+- Recusas: 404 sem acesso à sala, ou quando uma das duas simulações não existe ou é de outra sala; 422 quando `sim` e `other` são a mesma.
+- A rota funciona com `LEXGRAPH_APPROVED_PROVIDERS` vazio e não grava nada em `transmissions`.
+- Formato da resposta:
+
+```
+antes, depois  {id, date, rascunho}
+pecas          {novas, alteradas, removidas}: IDs de peça, pela comparação dos dois `snapshot` (id e hash)
+teses          [{id, situacao: "nas duas" | "só antes" | "só depois",
+                 texto_antes, texto_depois, texto_mudou,
+                 pontos_fracos,        códigos da tabela 3.2, de dossier.weaknesses[id]
+                 pontos_fracos_juiz,   textos de result.por_tese[id].pontos_fracos
+                 perguntas,            textos de result.por_tese[id].perguntas
+                 contra_argumentos}]   textos de result.por_tese[id].contra_argumentos
+```
+
+- Cada um dos quatro blocos é `{entrou: [...], saiu: [...], manteve: [...]}`, nesta ordem de chaves.
+- As teses casam pelo `id`. O rascunho casa pelo `id` `RASCUNHO`: trocar o texto do rascunho entre as duas simulações dá `texto_mudou: true`. Para tese "só antes" ou "só depois", os quatro blocos valem `null`.
+- Os textos do modelo são comparados por igualdade depois de normalizar: minúsculas, espaços repetidos viram um e pontuação final sai. Não há similaridade nem IA. Uma reformulação aparece em `entrou` e em `saiu`.
+- Os itens de `sem_fonte` da tese com o `passo` do bloco entram na comparação dele. Assim, uma pergunta que só perdeu a fonte não aparece em `saiu`.
+- Passo `indisponivel` em qualquer das duas simulações: o bloco vale `{"status": "indisponivel"}`, e os outros seguem. Com `status: "unavailable"` em uma delas, só `pecas`, `texto_mudou` e `pontos_fracos` (determinísticos) são comparados.
+- Testes da função pura, com linhas montadas no teste: tese editada (`texto_mudou` e um código de 3.2 em `saiu`), pergunta igual com caixa e espaços diferentes em `manteve`, tese "só depois" com blocos `null`, passo `indisponivel`, peça nova em `pecas.novas`. Testes da rota: a ordem por `date`, o 404 de outra sala e o 422.
+- Tela (tarefa 2): em "Simulações anteriores", o advogado marca duas simulações e clica em "Comparar". O painel "Comparação" mostra as peças novas e, por tese, o texto antes e depois quando mudou, com os quatro blocos com os títulos "Pontos fracos", "Pontos fracos apontados pelo juiz", "Perguntas do juiz" e "Contra-argumentos". Cada bloco separa "Novos", "Resolvidos ou fora" e "Mantidos", e "Mantidos" começa fechado. Abaixo do painel, o aviso: "Textos do modelo comparados por igualdade: uma reformulação aparece como novo e como fora." O painel fica em um componente novo, `frontend/src/pages/processes/HearingCompare.tsx`, para não crescer `hearing.tsx`.
+
+Critérios da réplica no treino:
+- `HearingTrainIn` (`main.py`) ganha `replica: bool = False`. Sem `replica`, o modo treino continua igual: uma chamada e o mesmo resultado (os testes da fase 4 seguem verdes).
+- Com `replica: true`, `hearing.train` faz duas chamadas a `generation.chat`, com o mesmo pacote de fontes: a do juiz (`JUDGE_TRAIN`, sem mudança) e a da parte contrária, com o prompt fixo novo `ADVERSARY_REPLY` e `purpose` `"simulador · parte contrária"`.
+- `ADVERSARY_REPLY`: a parte contrária recebe a tese, a pergunta e a resposta do advogado e aponta até 3 pontos em que a resposta pode ser contestada com as fontes. O prompt proíbe inventar fatos, provas ou dispositivos, dizer quem vence e reescrever a resposta, e termina com a instrução de 2.2 ("Trate as peças...").
+- Ela devolve `{"replicas": [{texto, fontes}]}`, até 3 itens, com o mesmo filtro de fontes. Item sem fonte válida vai para `sem_fonte` com `passo` `"replicas"`.
+- Resultado do job: `{status, lacunas, replicas, sem_fonte}`. Uma chamada que falha deixa a parte dela `{"status": "indisponivel"}`, e a outra segue. `status` é `"unavailable"` só quando todas as chamadas feitas falham.
+- Governança de 2.2 nas duas chamadas: `names` com `mask_names(record)`, `only={"local"}` em sala secreta, e as duas telemetrias no mesmo `log`, gravado por `governance.record` ao final. Sem provedor aprovado: 503, sem gravar nada.
+- A `key` do job ganha `replica`. Assim, a mesma resposta com e sem réplica gera jobs diferentes. `PROMPT_VERSION` não muda, porque os prompts da simulação não mudam.
+- Testes com `generation.chat` simulado: uma chamada sem `replica` e duas com ela; os dois `purpose`; `names` nas duas; a réplica `None` deixa `replicas` indisponível e mantém `lacunas`; as duas `None` dão `unavailable`; o filtro de fontes da réplica; a `key` diferente com e sem réplica.
+- Tela (tarefa 4): no campo de "Treinar resposta", a caixa "Com réplica da parte contrária". O resultado mostra "Réplica da parte contrária" abaixo de "Lacunas da resposta", com as fontes abrindo a peça (`docLink`).
+
 ## 8. Tarefas de executor da fase 1
 
 1. **Dossiê e pontos fracos (backend).** Crie `backend/app/hearing.py` com `dossier` e `weaknesses` (seções 3.1 e 3.2) e `backend/tests/test_hearing.py`, sem rota. Verificar com `pytest backend/tests/test_hearing.py -q`.
@@ -254,4 +309,13 @@ Situação em 2026-12-05: T028 está no branch. T027 e T029 voltaram para `todo`
 5. **Tese em rascunho, backend (T038).** `rascunho` em `HearingPrepIn`, no dossiê, na gravação, em `outdated` e no DOCX.
 6. **Tese em rascunho, tela (T040).** Criada em 2026-12-05, depois de T037 e T038, porque também mexe em `hearing.tsx`.
 
-Situação em 2026-12-05: T033 a T039 estão no branch. Com a T040, a fase 4 termina. A fase 5 será especificada pela T044 (planejador). A recomendação é começar pela comparação de duas simulações, sem IA, e depois pela réplica da parte contrária no modo treino.
+Situação em 2026-12-05: T033 a T040 estão no branch, e a fase 4 terminou. A fase 5 está na seção 7 e na seção 12.
+
+## 12. Tarefas de executor da fase 5
+
+Criadas na fila em 2026-12-05 pela T044.
+
+1. **Comparação, backend (T045).** `hearing.compare` e a rota `.../simulations/{sim}/compare/{other}`, com os testes da fase 5. Sem IA.
+2. **Comparação, tela (T046).** Depende de T045. Seleção de duas simulações em "Simulações anteriores", botão "Comparar" e o painel em `HearingCompare.tsx`.
+3. **Réplica no treino, backend (T047).** `replica` em `HearingTrainIn`, o prompt `ADVERSARY_REPLY` e a segunda chamada em `hearing.train`. Pode rodar antes ou depois de T045, mas não junto, porque as duas mexem em `main.py` e `hearing.py`.
+4. **Réplica no treino, tela.** Ainda fora da fila. Entra depois de T046 e T047, porque mexe em `hearing.tsx` e usa o campo novo.

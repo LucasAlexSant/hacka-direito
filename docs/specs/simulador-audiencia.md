@@ -318,4 +318,6 @@ Criadas na fila em 2026-12-05 pela T044.
 1. **Comparação, backend (T045).** `hearing.compare` e a rota `.../simulations/{sim}/compare/{other}`, com os testes da fase 5. Sem IA.
 2. **Comparação, tela (T046).** Depende de T045. Seleção de duas simulações em "Simulações anteriores", botão "Comparar" e o painel em `HearingCompare.tsx`.
 3. **Réplica no treino, backend (T047).** `replica` em `HearingTrainIn`, o prompt `ADVERSARY_REPLY` e a segunda chamada em `hearing.train`. Pode rodar antes ou depois de T045, mas não junto, porque as duas mexem em `main.py` e `hearing.py`.
-4. **Réplica no treino, tela.** Ainda fora da fila. Entra depois de T046 e T047, porque mexe em `hearing.tsx` e usa o campo novo.
+4. **Réplica no treino, tela (T050).** Entra depois de T046 e T047, porque mexe em `hearing.tsx` e usa o campo novo.
+
+Atualização em 2026-12-05 (planejador): T045, T046 e T047 voltaram para `todo`. O bloqueio delas foi a permissão do Python, e não um defeito; o código delas não chegou ao branch.

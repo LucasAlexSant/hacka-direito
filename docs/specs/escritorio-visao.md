@@ -145,6 +145,8 @@ Atualização em 2026-12-05 (planejador, manhã): T033 entregou o dossiê da aud
 
 Atualização em 2026-12-05 (planejador, manhã, segunda rodada): T039 está no branch. O botão do quadro em DOCX na aba Teses é a T041. O relatório da sala (L13c) é a T042, no backend, com as seções Ficha, Situação, Prazos abertos e Pendências. O botão dele na atualização ao cliente (`ClientNotice.tsx`) é a T043.
 
+Atualização em 2026-12-05 (planejador, manhã, terceira rodada): os itens 1 e 2 da onda 3 estão no branch. Os itens 3 (minuta, L11) e 4 (banco de teses, L12) estão especificados em `minuta-e-banco-de-teses.md` e na fila como T049, T051 e T052. A rota de "Próximos passos" (T032) não tinha botão na tela; ele é a T048. O item 5 (salas por cliente, L5) ainda não foi criado.
+
 1. Onda 1, item 2: `backend/app/tasks.py` (função `agenda`), a rota em `main.py` e `backend/tests/test_agenda.py`.
 2. Onda 1, item 3: a página `frontend/src/pages/Agenda.tsx`, a entrada em `catalog.ts` e a ligação em `App.tsx`.
 3. Onda 1, item 5: as seções do menu em `catalog.ts`. Só reordena e renomeia, sem tirar nenhuma página.

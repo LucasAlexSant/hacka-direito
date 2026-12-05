@@ -194,3 +194,12 @@ Os critérios de aceite da fase 4 serão escritos quando as fases 1 a 3 estivere
 3. **Simulador na aba Teses (frontend).** Depende da tarefa 2. Crie o `Segmented` Quadro e Simulador, a seleção de teses e os selos de pontos fracos (seção 6, itens 1 e 2). Use o tipo novo `HearingDossier` em `frontend/src/lib/types.ts`.
 
 A fase 2 começa depois que as três estiverem concluídas.
+
+## 9. Tarefas de executor da fase 2
+
+Criadas na fila como T018 e T019, nesta ordem. As duas dependem de T014.
+
+1. **Os três agentes, sem rota (T018).** Em `hearing.py`: os cinco prompts, `PROMPT_VERSION` e `simulate(s, record, dossier, *, log, only=None)`, que roda os passos da seção 4 com `generation.chat`. Inclui o filtro de fontes, `sem_fonte`, o passo `indisponivel` e o `status: "unavailable"`. Testes com `generation.chat` simulado.
+2. **Rotas, job, gravação e governança (T019).** As rotas `POST`, `GET` lista e `GET` por id da seção 5, a tabela `hearing_simulations`, `ai_ready` com 503, `only={"local"}` em sala secreta, `governance.record` ao final e o reaproveitamento pela `key`. `outdated` e `DELETE` ficam para a fase 3.
+
+A fase 3 (tela de resultado e histórico) começa depois de T019. Primeira tarefa dela: o botão "Simular audiência" com `waitForJob` e os quatro blocos da seção 6, item 4.

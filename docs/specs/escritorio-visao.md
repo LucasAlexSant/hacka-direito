@@ -133,7 +133,9 @@ Aceite da onda: cada DOCX tem um teste que abre o arquivo com `python-docx` e co
 
 ## 5. Tarefas de executor que decorrem (para o próximo planejador)
 
-Estas tarefas não foram criadas na fila nesta rodada, porque a T004 pede só o documento. Crie-as na ordem, uma por rodada:
+Estas tarefas não foram criadas na fila nesta rodada, porque a T004 pede só o documento. Crie-as na ordem, uma por rodada.
+
+Situação em 2026-12-05: as tarefas 1, 2 e 3 estão na fila como T015, T016 e T017. A agenda usa a faixa "próximos 5 dias úteis" (o mesmo horizonte da lista de salas) no lugar de "esta semana". As tarefas 4 e 5 ainda não foram criadas.
 
 1. Onda 1, item 2: `backend/app/tasks.py` (função `agenda`), a rota em `main.py` e `backend/tests/test_agenda.py`.
 2. Onda 1, item 3: a página `frontend/src/pages/Agenda.tsx`, a entrada em `catalog.ts` e a ligação em `App.tsx`.

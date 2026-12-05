@@ -40,7 +40,7 @@ export function RoomHeader({item, revision, busy, run, remove, docLink, pieces, 
 
   return <div className="space-y-5">
     <div className="flex flex-wrap items-start justify-between gap-4">
-      <div className="min-w-0 flex-1 space-y-2.5">
+      <div className="min-w-[min(100%,18rem)] flex-1 space-y-2.5">
         <div className="flex flex-wrap items-center gap-2">
           {cnj ? <Badge tone={cnj.valid ? 'green' : 'red'}>{cnj.valid ? 'CNJ válido' : 'Dígito verificador inválido'}</Badge>
             : <Badge tone="amber">Sem número CNJ</Badge>}

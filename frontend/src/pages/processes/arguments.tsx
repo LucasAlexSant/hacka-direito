@@ -5,7 +5,9 @@ import type { Row } from '../../lib/utils'
 import type { Argument, Board, CaseDocument, Column, DocLink, Kind, Run, Ruling, Tone } from '../../lib/types'
 import { Badge, Button, Field, Hint, IconButton, Notice, Segmented, Select, SectionTitle, Skeleton, linkClass } from '../../components/ui'
 import { PieceTag } from './CaseFiles'
+import { FilePicker } from './AttachDocument'
 import { ClientNotice } from './ClientNotice'
+import { extractable } from './extraction'
 import { HearingPanel } from './hearing'
 import { NoteAction } from './notes'
 
@@ -28,9 +30,9 @@ export type ArgumentsView = 'quadro' | 'simulador'
 /** Aba Teses: o Quadro (propostas da IA no topo, depois a favor, contra, sem resposta e em disputa quando há lado do
  * cliente; sem lado, as teses por polo e um atalho para definir o cliente) e o Simulador de audiência (fase 1, sem IA).
  * A visão vem de ProcessDetail, que decide se a aba abre no Quadro ou no Simulador. */
-export function ArgumentsPanel({item, pieces, docLink, revision, busy, run, edit, view, setView}: {item: Row;
+export function ArgumentsPanel({item, pieces, docLink, revision, busy, run, edit, view, setView, attach}: {item: Row;
   pieces: Map<string, CaseDocument>; docLink: DocLink; revision: number; busy: boolean; run: Run;
-  edit: (section?: string) => void; view: ArgumentsView; setView: (view: ArgumentsView) => void}) {
+  edit: (section?: string) => void; view: ArgumentsView; setView: (view: ArgumentsView) => void; attach: (files: File[]) => void}) {
   const base = '/processes/' + encodeURIComponent(item.id)
   const {data: board, ready, error} = useDataState<Board | null>(base + '/board', null, revision)
   if (error) return <Notice tone="danger" role="alert">Não foi possível carregar o quadro. {error}</Notice>
@@ -41,6 +43,8 @@ export function ArgumentsPanel({item, pieces, docLink, revision, busy, run, edit
   const shared: Shared = {base, busy, run, docLink, pieces, decisions, bySide: board.by_side, processId: item.id}
   const cols = board.columns
   const clientTheses = board.client ? (board.by_side[board.client] || []).filter(a => a.confirmed) : []
+  const parties = [...pieces.values()].filter(p => extractable(p.side))
+  const empty = !parties.length && !board.proposals.length
   return <div className="space-y-6">
     <Segmented label="Visão das teses" value={view} onChange={v => setView(v as ArgumentsView)}
       options={[['quadro', 'Quadro'], ['simulador', 'Simulador']]}/>
@@ -48,7 +52,7 @@ export function ArgumentsPanel({item, pieces, docLink, revision, busy, run, edit
       <div className="flex justify-end"><BoardButton processId={item.id}/></div>
       {board.notice &&<ClientNotice base={base} processId={item.id} busy={busy} run={run} notice={board.notice}/>}
       {board.proposals.length > 0 && <Proposals proposals={board.proposals} shared={shared}/>}
-      {cols ? <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
+      {empty ? <EmptyTheses busy={busy} attach={attach}/> : cols ? <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
         {columnTitles.map(([key, title]) => <section key={key} aria-label={title} className="min-w-0 space-y-3">
           <SectionTitle count={cols[key].length}>{title}</SectionTitle>
           {cols[key].length ? cols[key].map(({argument, reasons}) => <ArgumentCard key={argument.id} arg={argument}
@@ -84,6 +88,12 @@ function BoardButton({processId}: {processId: string}) {
     <Button size="sm" disabled={busy} onClick={save}><FileText size={15} aria-hidden="true"/>Baixar quadro (DOCX)</Button>
     {error && <p role="alert" className="text-xs text-danger">{error}</p>}
   </div>
+}
+
+/** Sem peça de polo nem do juízo não há tese para extrair: o aviso leva à anexação. */
+function EmptyTheses({busy, attach}: {busy: boolean; attach: (files: File[]) => void}) {
+  return <Notice action={<FilePicker disabled={busy} onFiles={attach} label="Anexar peças" multiple/>}>
+    Anexe a inicial ou a contestação para extrair as teses.</Notice>
 }
 
 function Proposals({proposals, shared}: {proposals: Argument[]; shared: Shared}) {

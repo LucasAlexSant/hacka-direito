@@ -309,13 +309,15 @@ export function NewRoomWizard({draft, setDraft, today, roles, revision, refresh,
   const numberError = errors.number || cnjMessage(check)
   return <Drawer title="Nova sala" close={guardedClose} width="max-w-[760px]">
     <div className="flex min-h-full flex-col">
+      <p className="mb-2 text-xs font-semibold text-brand md:hidden">Etapa {step + 1} de {STEPS.length} · {STEPS[step]}</p>
       <ol className="mb-6 grid grid-cols-5 gap-1.5" aria-label="Etapas do assistente">
         {STEPS.map((label, i) => <li key={label} className="min-w-0">
           <button type="button" disabled={i > step || busy} aria-current={i === step ? 'step' : undefined} onClick={() => goTo(i)}
-            className={cn('flex w-full flex-col gap-1.5 rounded-lg px-2 py-2 text-left text-[12px] font-medium transition-colors disabled:cursor-default',
+            aria-label={`${i + 1}. ${label}`}
+            className={cn('flex w-full flex-col gap-1.5 rounded-lg px-1 py-2 text-left text-[12px] font-medium transition-colors disabled:cursor-default md:px-2',
               i === step ? 'text-brand' : i < step ? 'text-ink-2 hover:bg-sunk' : 'text-faint')}>
             <span className={cn('h-1 w-full rounded-full', i <= step ? 'bg-brand' : 'bg-line')}/>
-            <span className="flex items-center gap-1 truncate">{i < step && <Check size={12} aria-hidden="true"/>}{i + 1}. {label}</span>
+            <span className="hidden items-start gap-1 leading-snug md:flex">{i < step && <Check size={12} aria-hidden="true" className="mt-0.5 shrink-0"/>}<span>{i + 1}. {label}</span></span>
           </button>
         </li>)}
       </ol>

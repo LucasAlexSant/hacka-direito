@@ -48,8 +48,8 @@ function Cell({label, value, note, noteClass, valueClass, action, onOpen}: {labe
   return <div className="flex min-w-0 flex-col border-line first:border-l-0 md:border-l">
     <button type="button" onClick={onOpen} className="group flex min-w-0 flex-1 flex-col gap-1.5 px-4 py-3.5 text-left transition-colors hover:bg-sunk/60 md:px-5">
       <span className="text-xs font-medium text-mute">{label}</span>
-      <span className={cn('truncate font-semibold text-ink', valueClass)}>{value}</span>
-      {note && <span className={cn('line-clamp-1 text-xs text-mute', noteClass)}>{note}</span>}
+      <span className={cn('line-clamp-2 font-semibold leading-snug break-words text-ink', valueClass)}>{value}</span>
+      {note && <span className={cn('line-clamp-2 text-xs leading-relaxed text-mute', noteClass)}>{note}</span>}
     </button>
     {action && <div className="px-4 pb-3 md:px-5">{action}</div>}
   </div>

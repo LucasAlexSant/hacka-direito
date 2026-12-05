@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode,
   type SelectHTMLAttributes } from 'react'
-import { motion } from 'motion/react'
+import { motion, useReducedMotion } from 'motion/react'
 import { ChevronDown, X } from 'lucide-react'
 import { cn, day, type Row } from '../lib/utils'
 import type { Tone } from '../lib/types'
@@ -110,22 +110,6 @@ export function Notice({tone = 'neutral', icon, title, children, role, action, o
   </div>
 }
 
-const statTones = {red: 'text-danger', amber: 'text-warn', green: 'text-ok', muted: 'text-ink'}
-export function Stat({label, value, note, tone = 'muted', onClick}: {label: string; value: ReactNode; note?: string;
-  tone?: keyof typeof statTones; onClick?: () => void}) {
-  const content = <>
-    <span className="text-xs font-medium text-mute">{label}</span>
-    <span className={cn('font-display text-[2rem] leading-none font-medium tracking-tight tabular-nums', statTones[tone])}>{value}</span>
-    {note && <span className="truncate text-xs text-mute">{note}</span>}
-  </>
-  const base = 'flex min-w-0 flex-col gap-2 px-5 py-4 text-left transition-colors'
-  if (onClick) return <button className={cn(base, 'group hover:bg-paper')} onClick={onClick}>
-    {content}
-    <span className="mt-auto h-px w-0 bg-brand transition-all duration-300 group-hover:w-8"/>
-  </button>
-  return <div className={base}>{content}</div>
-}
-
 export function Tabs({tabs, value, onChange, label}: {tabs: [string, string, number?][]; value: string;
   onChange: (id: string) => void; label: string}) {
   const refs = useRef<Record<string, HTMLButtonElement | null>>({})
@@ -158,9 +142,9 @@ export function Tabs({tabs, value, onChange, label}: {tabs: [string, string, num
 
 export function Segmented({options, value, onChange, label}: {options: [string, string, number?][]; value: string;
   onChange: (id: string) => void; label: string}) {
-  return <div role="group" aria-label={label} className="inline-flex rounded-lg bg-sunk p-1 ring-1 ring-line">
+  return <div role="group" aria-label={label} className="inline-flex max-w-full overflow-x-auto rounded-lg bg-sunk p-1 ring-1 ring-line [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
     {options.map(([id, text, n]) => <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}
-      className={cn('inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-all',
+      className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-all',
         value === id ? 'bg-paper text-ink shadow-card ring-1 ring-line' : 'text-mute hover:text-ink')}>
       {text}{n !== undefined && <span className="text-xs tabular-nums text-faint">{n}</span>}
     </button>)}
@@ -225,6 +209,14 @@ export function Timeline({rows}: {rows: Row[]}) {
 }
 
 export function Drawer({title, close, children, width = 'max-w-[600px]'}: {title: string; close: () => void; children: ReactNode; width?: string}) {
+  const dialog = useRef<HTMLElement>(null)
+  const reduce = useReducedMotion()
+  // Ao abrir, o foco vai para a gaveta; ao fechar, volta ao botão que a abriu.
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    dialog.current?.focus()
+    return () => opener?.focus()
+  }, [])
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {if (e.key === 'Escape') close()}
     window.addEventListener('keydown', escape)
@@ -233,10 +225,10 @@ export function Drawer({title, close, children, width = 'max-w-[600px]'}: {title
   return <div className="fixed inset-0 z-40 flex justify-end">
     <motion.button type="button" aria-label="Fechar painel" onClick={close}
       className="absolute inset-0 cursor-default bg-ink/30 backdrop-blur-[2px]"
-      initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}}/>
-    <motion.aside role="dialog" aria-modal="true" aria-label={title}
+      initial={{opacity: 0}} animate={{opacity: 1}} exit={{opacity: 0}} transition={{duration: 0.2}}/>
+    <motion.aside ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}
       className={cn('relative flex h-full w-full flex-col bg-paper shadow-float', width)}
-      initial={{x: '100%'}} animate={{x: 0}} exit={{x: '100%'}} transition={{type: 'spring', stiffness: 380, damping: 40}}>
+      initial={reduce ? false : {x: '100%'}} animate={{x: 0}} exit={{x: '100%'}} transition={{duration: 0.22, ease: [0.2, 0.7, 0.2, 1]}}>
       <header className="flex items-center justify-between gap-3 border-b border-line px-6 py-4">
         <h2 className="font-display text-xl font-medium tracking-tight text-ink">{title}</h2>
         <IconButton label="Fechar painel" onClick={close}><X size={18}/></IconButton>

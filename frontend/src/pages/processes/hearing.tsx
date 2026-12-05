@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Trash2 } from 'lucide-react'
-import { ApiError, api, waitForJob } from '../../lib/api'
+import { FileText, Trash2 } from 'lucide-react'
+import { ApiError, api, download, waitForJob } from '../../lib/api'
 import { cn, day } from '../../lib/utils'
 import type { Argument, DocLink, HearingDossier, HearingLoose, HearingSimulation, HearingStep, HearingThesis, Side, Tone } from '../../lib/types'
 import { Badge, Button, Hint, Notice, SectionTitle, Skeleton } from '../../components/ui'
@@ -141,7 +141,7 @@ export function HearingPanel({processId, client, theses, edit, docLink}: {proces
       {simError && <Notice tone="danger" role="alert">{simError}</Notice>}
       {simulation && <div className="space-y-4">
         <p className="text-xs text-mute">Simulação de {day(simulation.date)}</p>
-        <SimulationResult simulation={simulation} docLink={docLink}/>
+        <SimulationResult processId={processId} simulation={simulation} docLink={docLink}/>
       </div>}
     </section>
 
@@ -160,6 +160,7 @@ export function HearingPanel({processId, client, theses, edit, docLink}: {proces
               <span className="font-mono text-xs text-mute">{sim.theses.join(', ')}</span>
               {sim.outdated && <Badge tone="amber">Desatualizada</Badge>}
             </button>
+            <RoteiroButton processId={processId} sim={sim}/>
             <Button size="sm" variant="ghost" className="text-danger hover:bg-danger-soft" onClick={() => remove(sim)}>
               <Trash2 size={14} aria-hidden="true"/>Apagar</Button>
           </li>)}
@@ -203,7 +204,7 @@ function ThesisCheck({thesis, dossier}: {thesis: HearingThesis; dossier: Hearing
 
 /** Resultado da simulação em quatro blocos com título (spec seção 6, item 4). Fonte de peça da sala vira link pelo
  * `docLink`. Fonte do acervo (`LEX-n`) não é peça da sala e fica como identificador. Item sem fonte vai por último. */
-function SimulationResult({simulation, docLink}: {simulation: HearingSimulation; docLink: DocLink}) {
+function SimulationResult({processId, simulation, docLink}: {processId: string; simulation: HearingSimulation; docLink: DocLink}) {
   const {dossier, result} = simulation
   if (result.status === 'unavailable') return <Notice tone="warn" title="Simulação sem resposta">
     Nenhuma etapa da simulação obteve resposta do modelo. Tente de novo.
@@ -220,6 +221,7 @@ function SimulationResult({simulation, docLink}: {simulation: HearingSimulation;
     .filter(item => passos.includes(item.passo))
 
   return <div className="space-y-4">
+    <RoteiroButton processId={processId} sim={simulation}/>
     <Block title="Roteiro">
       <Items value={result.roteiro} empty="Nenhum tema no roteiro." render={step => <>
         <p className="font-medium text-ink">{step.tema}</p>
@@ -280,6 +282,27 @@ function SimulationResult({simulation, docLink}: {simulation: HearingSimulation;
       })}
       <Loose items={loose(['contra_argumentos', 'respostas'])}/>
     </Block>
+  </div>
+}
+
+/** Baixa o roteiro da simulação em DOCX (`docs/specs/simulador-audiencia.md`, seção 11, item 2). Simulação sem resposta do
+ * modelo (`unavailable`) não tem roteiro: o botão não aparece (a rota responde 409). Falha do download aparece abaixo do botão. */
+function RoteiroButton({processId, sim}: {processId: string; sim: HearingSimulation}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  if (sim.result.status === 'unavailable') return null
+  async function save() {
+    setBusy(true); setError('')
+    try {
+      await download('/processes/' + encodeURIComponent(processId) + '/hearing/simulations/' + encodeURIComponent(sim.id)
+        + '/roteiro.docx', 'roteiro-' + sim.id + '.docx')
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {setBusy(false)}
+  }
+  return <div className="space-y-1">
+    <Button size="sm" disabled={busy} onClick={save}><FileText size={15} aria-hidden="true"/>Baixar roteiro (DOCX)</Button>
+    {error && <p role="alert" className="text-xs text-danger">{error}</p>}
   </div>
 }
 

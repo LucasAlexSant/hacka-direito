@@ -1,9 +1,10 @@
-from collections import Counter, deque
+from collections import Counter, defaultdict
 from math import log
 from time import perf_counter
 
+from .corpus import PREFIX
 from .rules import FAIL, PENDING, active, evaluate, impact, live_rules, valid
-from .store import DATE, MAIN, normalize, tokens
+from .store import today, MAIN, normalize, tokens
 
 
 def search(s, query):
@@ -24,34 +25,65 @@ def search(s, query):
     return sorted(scores, key=lambda item: (-item[1], item[0]["id"]))
 
 
-def graph(s, root=None, depth=1, relation=None, current=False, target=None):
+def graph(s, root=None, depth=1, relation=None, current=False, target=None, corpus=None, limit=40, budget=600):
+    """Vizinhança de `root` por busca em largura.
+
+    Com `corpus`, os nós do acervo normativo (`lex:…`) também são expandidos pelas arestas do
+    DuckDB: até `limit` vizinhos por norma e até `budget` normas novas por consulta.
+    """
     nodes = {n["id"]: n for n in s.all("entities")}
     edges = [e for e in s.all("relationships") if not relation or e["type"] == relation]
     if current:
         def applicable(edge):
             doc = s.get("documents", edge["document"])
-            return ((not edge["start"] or edge["start"] <= DATE)
-                    and (not edge["end"] or edge["end"] >= DATE)
+            return ((not edge["start"] or edge["start"] <= today())
+                    and (not edge["end"] or edge["end"] >= today())
                     and (not doc or doc["status"] not in ("minuta", "substituída", "encerrado")))
         edges = [e for e in edges if applicable(e)]
     if not root:
         return {"nodes": list(nodes.values()), "edges": edges, "paths": {}}
+    corpus = corpus if corpus is not None and corpus.available else None
     if root not in nodes:
-        return {"nodes": [], "edges": [], "paths": {}}
-    neighbors = {id: [] for id in nodes}
+        found = corpus.get(root) if corpus else None
+        if not found:
+            return {"nodes": [], "edges": [], "paths": {}}
+        nodes[root] = found
+    local = set(nodes)
+    neighbors = defaultdict(list)
     for e in edges:
         neighbors[e["source"]].append((e["target"], e))
         neighbors[e["target"]].append((e["source"], e))
+    known_edges = {e["id"] for e in edges}
     paths = {root: []}
-    queue = deque([root])
-    while queue:
-        point = queue.popleft()
-        if len(paths[point]) >= depth:
-            continue
-        for id, edge in neighbors[point]:
-            if id not in paths:
+    limits = {}
+    frontier = [root]
+    added = 0
+    for _ in range(depth):
+        if corpus and added < budget:
+            # Normas além do orçamento não entrariam no resultado; não vale consultá-las.
+            norms = [id for id in frontier if id.startswith(PREFIX)][:budget - added]
+            found, totals = corpus.neighbors(norms, limit, relation, current)
+            missing = {id for e in found for id in (e["source"], e["target"]) if id not in nodes}
+            nodes.update((n["id"], n) for n in corpus.entities(missing))
+            for e in found:
+                if e["id"] not in known_edges and e["source"] in nodes and e["target"] in nodes:
+                    known_edges.add(e["id"])
+                    edges.append(e)
+                    neighbors[e["source"]].append((e["target"], e))
+                    neighbors[e["target"]].append((e["source"], e))
+            limits.update((id, {"shown": limit, "total": total}) for id, total in totals.items() if total > limit)
+        following = []
+        for point in frontier:
+            for id, edge in neighbors[point]:
+                if id in paths:
+                    continue
+                if id not in local:
+                    if added >= budget:
+                        continue
+                    added += 1
                 paths[id] = paths[point] + [edge["id"]]
-                queue.append(id)
+                following.append(id)
+        frontier = following
     if target:
         paths = {target: paths[target]} if target in paths else {}
         used = set(paths.get(target, []))
@@ -60,7 +92,8 @@ def graph(s, root=None, depth=1, relation=None, current=False, target=None):
     else:
         ids = paths.keys()
         edges = [e for e in edges if e["source"] in ids and e["target"] in ids]
-    return {"nodes": [node for id, node in nodes.items() if id in ids], "edges": edges, "paths": paths}
+    return {"nodes": [node for id, node in nodes.items() if id in ids], "edges": edges, "paths": paths,
+            "limits": {id: value for id, value in limits.items() if id in ids}}
 
 
 QUESTIONS = [
@@ -154,10 +187,14 @@ def retrieve(s, task, contract_id=MAIN):
     doc_ids = []
     answer = "A base não possui evidência suficiente para responder a esta pergunta de forma sustentada."
     if "afetad" in q or ("v5" in q and "impact" in q):
-        result = impact(s)
+        target = next((p["document"] for p in s.all("policy_versions") if p["status"] == "minuta"), "DOC-003")
+        try:
+            result = impact(s, target)
+        except ValueError:
+            result = {"rows": []}
         rows = [r for r in result["rows"] if r["affected"]]
         answer = "; ".join(f"{r['supplier']}: {r['status']}" for r in rows)
-        doc_ids = ["DOC-003"] + [r["documents"][0] for r in rows]
+        doc_ids = [target] + [r["documents"][0] for r in rows]
     elif "teams" in q or "informal" in q:
         answer = "O Teams registra uma opinião informal. A autorização formal consta no e-mail de Ricardo Almeida, com escopo limitado ao CTR-2024-017."
         doc_ids = ["DOC-008", "DOC-007"]
@@ -229,7 +266,7 @@ def retrieve(s, task, contract_id=MAIN):
         else:
             why = "Correspondência textual."
         documents.append({**doc, "reason": why})
-    return {"task": task, "answer": answer, "date": DATE, "contract": contract_id,
+    return {"task": task, "answer": answer, "date": today(), "contract": contract_id,
             "entities": [n for n in network["nodes"] if n["id"] in related_ids or normalize(n["label"]) in q],
             "documents": documents, "policies": active(s),
             "superseded": [p for p in s.all("policy_versions") if p["status"] == "substituída"],

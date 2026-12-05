@@ -1,6 +1,7 @@
 import json
 
-from .store import DATE, MAIN, ROOT, ROLES
+from .legal import link_basis
+from .store import today, MAIN, ROOT, ROLES
 
 SOURCES = [
     ("sp", "SharePoint", "SP", "#665aff", "Políticas e modelos"),
@@ -37,11 +38,40 @@ POLICIES = {
 }
 
 
-def save_version(s, contract, document, number, fields, method="fixture"):
+# Alçada de exceção e teto por campo. Só a regra de multa aceita exceção; o teto de 15% é o da política
+# vigente no cenário. Fontes informais (conversas) entram como evidência da regra de multa.
+ALCADA = {"penalty": {"cap": 15, "authority": "Diretoria jurídica", "informal": True}}
+SUGGESTIONS = {
+    "penalty": "A multa por descumprimento não excederá {expected}% do valor do contrato.",
+    "annex": "Integra este contrato o anexo de proteção de dados pessoais.",
+    "incident": "A contratada comunicará incidentes de segurança com dados pessoais em até {expected} horas.",
+    "encryption": "Os dados serão criptografados em trânsito e em repouso.",
+    "access": "O acesso aos dados será restrito por controle de acesso.",
+    "owner": "A contratada indicará um responsável pela segurança da informação.",
+}
+
+
+def suggestion(field, expected):
+    """Cláusula substituta sugerida a partir da política, para o redline."""
+    text = SUGGESTIONS.get(field)
+    return text.format(expected=expected) if text and isinstance(expected, (int, float, str)) else text
+
+
+def demo_revision(doc):
+    """Versão revisada do cenário da DataCloud: multa de 12%, anexo de proteção de dados e incidentes em 24 horas."""
+    sections = {**doc["sections"],
+                "4": doc["sections"]["4"].replace("20%", "12%"),
+                "5": "Integra este contrato o anexo de proteção de dados. A DataCloud processará dados para hospedagem e disponibilização do serviço, sob instruções da Nexora e com acesso restrito.",
+                "6": doc["sections"]["6"].replace("72", "24")}
+    return "DOC-010-R2", sections, {"penalty": 12, "annex": True, "incident": 24}
+
+
+def save_version(s, contract, document, number, fields, method="fixture", sources=None):
+    """Registra a versão e suas cláusulas. `sources` indica a seção do documento de onde veio o trecho de cada campo."""
     id = f"{contract}-v{number}"
     doc = s.get("documents", document)
     s.put("contract_versions", id, contract=contract, document=document, number=number,
-          fields=fields, date=doc["date"])
+          fields=fields, date=doc["date"], sources=sources or {})
     s.node(id, "ContractVersion", f"Versão {number} · {contract}", document=document)
     s.edge(contract, id, "CONTRACT_HAS_VERSION", document, method=method)
     s.edge(document, id, "DOCUMENT_SUPPORTS", document, method=method)
@@ -55,20 +85,20 @@ def save_version(s, contract, document, number, fields, method="fixture"):
 
 
 def save_exception(s, id, contract, document, limit, date, justification, end=None,
-                   reusable=False, method="fixture"):
+                   reusable=False, method="fixture", rule="RULE-001", granted_by="ricardo"):
     item = s.put("exceptions", id, contract=contract, document=document, limit=limit, date=date,
                  end=end, reusable=reusable, scope="fornecedor" if reusable else "contrato",
-                 actor="ricardo", status="aprovada", rule="RULE-001", justification=justification)
+                 actor=granted_by, status="aprovada", rule=rule, justification=justification)
     s.node(id, "Exception", f"Exceção de {limit:g}% · {contract}", document=document)
-    s.edge(id, "ricardo", "EXCEPTION_APPROVED_BY", document, "Autorização", method=method)
+    s.edge(id, granted_by, "EXCEPTION_APPROVED_BY", document, "Autorização", method=method)
     s.edge(id, contract, "EXCEPTION_APPLIES_TO", document, "Escopo", start=date, end=end, method=method)
-    s.edge(id, "RULE-001", "EXCEPTION_AUTHORIZES_RULE", document, "Autorização", method=method)
+    s.edge(id, rule, "EXCEPTION_AUTHORIZES_RULE", document, "Autorização", method=method)
     s.edge(document, id, "DOCUMENT_SUPPORTS", document, "Autorização", method=method)
     return item
 
 
 def seed(s):
-    s.put("simulation_state", "state", date=DATE)
+    s.put("simulation_state", "state", date=today())
     for id, label, mark, color, description in SOURCES:
         s.put("sources", id, name=label, mark=mark, color=color, description=description, simulated=True)
     s.node("nexora", "Organization", "Nexora Serviços Financeiros S.A.")
@@ -105,11 +135,11 @@ def seed(s):
             s.put("rules", f"{id}:{doc}", key=id, name=name, field=field, operator=op, expected=value,
                   condition=condition, threshold=1000000 if condition == "value" else None,
                   severity=severity, department=department, document=doc, section=section,
-                  clause=clause, exception="aprovação formal da diretoria" if i == 1 else None)
-            s.edge("POL-"+doc, id, "POLICY_HAS_RULE", doc, section)
+                  clause=clause, exception="aprovação formal da diretoria" if i == 1 else None,
+                  suggestion=suggestion(field, value), **ALCADA.get(field, {}))
         for contract, *_ in CONTRACTS:
             s.edge(id, contract, "RULE_APPLIES_TO")
-    for id, supplier, doc, status, value, penalty, months in CONTRACTS:
+    for id, supplier, doc, _status, value, penalty, months in CONTRACTS:
         fields = dict(value=value, penalty=penalty, months=months, technology=True,
                       infrastructure=supplier == "DataCloud", personal=supplier == "DataCloud")
         if id == MAIN:
@@ -120,6 +150,9 @@ def seed(s):
         s.edge(id, supplier, "CONTRACT_WITH_SUPPLIER", doc, "1")
     s.node("LGPD", "LegalNorm", "Lei nº 13.709/2018", document="DOC-011")
     s.edge(MAIN, "LGPD", "CONTRACT_SUBJECT_TO_NORM", "DOC-011")
+    for norm in s.corpus.find("Lei nº 13.709/2018") if s.corpus else ():
+        if s.norm(norm):
+            s.edge("LGPD", norm, "NORM_FULL_TEXT", "DOC-011")
     s.edge(MAIN, "felipe", "CONTRACT_REQUESTED_BY", "DOC-009")
     for doc, type, title in [("DOC-007", "Email", "Aprovação histórica"), ("DOC-008", "Conversation", "Discussão no Teams"),
                              ("DOC-016", "Email", "Aprovação NovaStack")]:
@@ -130,4 +163,5 @@ def seed(s):
     s.edge("DOC-008", "CTR-2024-017", "DOCUMENT_MENTIONS", "DOC-008")
     save_exception(s, "EXC-2024", "CTR-2024-017", "DOC-007", 20, "2024-03-15", "Migração emergencial")
     save_exception(s, "EXC-NOVA", "CTR-2026-040", "DOC-016", 12, "2026-11-15", "Autorização específica")
+    link_basis(s)
 

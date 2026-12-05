@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+.pytest_cache
+.ruff_cache
+.env
+**/__pycache__
+**/node_modules
+frontend/dist
+frontend/node_modules
+data/leis
+data/leis.duckdb*
+data/*.sqlite*
+scripts

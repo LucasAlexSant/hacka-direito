@@ -1,0 +1,10 @@
+# Lint do backend. Regras de erro de código (pyflakes, pycodestyle de erros, bugbear), sem reformatação automática.
+target-version = "py311"
+extend-exclude = ["frontend", "data", ".venv"]
+
+[lint]
+select = ["E4", "E7", "E9", "F", "B", "W6"]
+# Textos em português e prompts longos ficam em uma linha por legibilidade.
+# B008: FastAPI usa File(...) e Depends(...) como valor padrão de parâmetro, por desenho do framework.
+# B905: zip() sem strict= não é erro neste código, onde os pares têm o mesmo tamanho por construção.
+ignore = ["E501", "B008", "B905"]

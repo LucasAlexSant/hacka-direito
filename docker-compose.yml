@@ -1,0 +1,27 @@
+# Demonstração em contêiner: uma API que serve a interface, o Swagger e a API. Não há banco externo nem fila:
+# o estado fica no volume `lexgraph-state` (SQLite). Postgres, Alembic, worker separado e OCR não estão implementados.
+services:
+  api:
+    build: .
+    image: lexgraph:local
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      LEXGRAPH_DATE: ${LEXGRAPH_DATE:-2026-12-05}
+      LEXGRAPH_DB: /app/state/lexgraph.sqlite
+      # Sem acervo importado no contêiner (data/leis não entra na imagem).
+      LEXGRAPH_CORPUS: ""
+      # Defina um segredo fixo para que os tokens de sessão sobrevivam a reinícios.
+      LEXGRAPH_AUTH_SECRET: ${LEXGRAPH_AUTH_SECRET:-}
+      LEXGRAPH_DEMO_LOGIN: ${LEXGRAPH_DEMO_LOGIN:-1}
+      # Vazio = nenhum provedor recebe dados. A demonstração com IA precisa de neuralake.
+      LEXGRAPH_APPROVED_PROVIDERS: ${LEXGRAPH_APPROVED_PROVIDERS:-}
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - lexgraph-state:/app/state
+    restart: unless-stopped
+
+volumes:
+  lexgraph-state:

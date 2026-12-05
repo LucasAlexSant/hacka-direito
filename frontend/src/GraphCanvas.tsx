@@ -29,7 +29,7 @@ const GraphDot=memo(function GraphDot({data}:NodeProps<GraphDotNode>) {
 },(before,after)=>before.data===after.data)
 const nodeTypes={graphDot:GraphDot}
 const proOptions={hideAttribution:true}
-const nodeColor=(node:GraphDotNode)=>node.style?.color || '#aebecd'
+const nodeColor=(node:GraphDotNode)=>node.style?.color || '#7b8794'
 
 export function GraphCanvas({
   graphKey,root,compact,initial,templates,links,highlight,showPath,onSelect,onHover,onClear,
@@ -63,12 +63,12 @@ export function GraphCanvas({
     }
   },[onHover,onSelect])
   const fitViewOptions=useMemo(()=>({padding:.18,maxZoom:compact?1:1.35}),[compact])
-  return <div className="flow" ref={canvas}>
+  return <div className={compact?'flow relative h-[240px] min-w-0 overflow-hidden':'flow relative h-[560px] min-w-0 overflow-hidden'} ref={canvas}>
     <ReactFlow<GraphDotNode> key={graphKey} nodes={nodes} nodeTypes={nodeTypes} nodesDraggable nodesConnectable={false}
       nodeDragThreshold={0} nodeClickDistance={4} selectNodesOnDrag={false} onNodesChange={moveNodes}
-      colorMode="dark" fitView fitViewOptions={fitViewOptions} minZoom={.08} maxZoom={2.5}
+      colorMode="light" fitView fitViewOptions={fitViewOptions} minZoom={.08} maxZoom={2.5}
       onPaneClick={onClear} {...handlers} proOptions={proOptions}>
-      <Background color="#36414a" gap={22}/>
+      <Background color="#dcd8cd" gap={22}/>
       <ViewportPortal>
         <svg className="graph-links" aria-hidden="true">
           {dimmed&&<path className="graph-edge-muted" d={dimmed}/>}

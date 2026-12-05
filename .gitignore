@@ -6,3 +6,6 @@ node_modules/
 dist/
 *.sqlite*
 .env
+# Acervo ctresb/leis (clone parcial) e índice DuckDB gerado por scripts/importar-leis
+data/leis/
+data/leis.duckdb*

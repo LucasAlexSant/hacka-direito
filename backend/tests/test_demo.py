@@ -2,8 +2,19 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 
+from backend.app import auth
 from backend.app.main import create_app
 from backend.app.store import MAIN
+
+
+def headers(actor="mariana"):
+    return {"Authorization": "Bearer " + auth.issue(actor)}
+
+
+@pytest.fixture(autouse=True)
+def without_corpus(monkeypatch):
+    # O cenário da demonstração não depende do acervo normativo importado na máquina.
+    monkeypatch.setenv("LEXGRAPH_CORPUS", "")
 
 
 @pytest.fixture
@@ -14,11 +25,12 @@ def db(tmp_path):
 @pytest.fixture
 def client(db):
     with TestClient(create_app(db)) as test:
+        test.headers.update(headers())
         yield test
 
 
-def post(client, path, data=None, status=200):
-    result = client.post("/api" + path, json=data or {})
+def post(client, path, data=None, status=200, actor="mariana"):
+    result = client.post("/api" + path, json=data or {}, headers=headers(actor))
     assert result.status_code == status, result.text
     return result.json()
 
@@ -29,12 +41,12 @@ def check(client, id=MAIN):
 
 
 def grant(client, actor="ricardo", status=200):
-    return post(client, "/exceptions", {"actor": actor, "contract": MAIN, "limit": 12,
-                 "justification": "Fornecedor estratégico. O limite de 20% foi recusado."}, status)
+    return post(client, "/exceptions", {"contract": MAIN, "limit": 12,
+                 "justification": "Fornecedor estratégico. O limite de 20% foi recusado."}, status, actor=actor)
 
 
 def revise(client):
-    return post(client, f"/contracts/{MAIN}/versions")
+    return post(client, f"/contracts/{MAIN}/versions/demo")
 
 
 def test_policy_v4_precedes_v3_and_draft(client):
@@ -89,7 +101,7 @@ def test_finding_explanation_uses_current_evidence_without_canned_text(client, m
     calls = []
     monkeypatch.setenv("NEURALAKE_API_KEY", "test-key")
 
-    def generate(task, date, sources, key, *, facts):
+    def generate(task, date, sources, *, facts, **_):
         calls.append((facts, sources))
         citation = next(iter(facts["authorizations"]), sources[0]["id"])
         return {"status": "generated", "answer": f"Texto do modelo [{citation}]", "sources": [citation]}
@@ -115,9 +127,9 @@ def test_finding_explanation_uses_current_evidence_without_canned_text(client, m
 def test_approval_flow(client):
     grant(client)
     revise(client)
-    post(client, "/approvals", {"actor": "mariana", "contract": MAIN, "field": "finance"}, 403)
+    post(client, "/approvals", {"contract": MAIN, "field": "finance"}, 403, actor="mariana")
     for i, (field, actor) in enumerate([("finance", "andre"), ("privacy", "beatriz"), ("security", "camila")]):
-        result = post(client, "/approvals", {"actor": actor, "contract": MAIN, "field": field})
+        result = post(client, "/approvals", {"contract": MAIN, "field": field}, actor=actor)
         assert result["ready"] is (i == 2)
     assert client.get(f"/api/contracts/{MAIN}").json()["status"] == "em revisão"
     assert any("formalização" in d["title"] for d in client.get("/api/decisions").json())
@@ -140,7 +152,7 @@ def test_impact_and_publication(client):
     assert rows["CloudBridge"]["affected"] and rows["CloudBridge"]["penalty"] == 9
     assert rows["SecureNet"]["affected"] and rows["NovaStack"]["exception"]
     assert preview["affected"] == 4
-    post(client, "/policies/DOC-003/publish", {"actor": "ricardo"})
+    post(client, "/policies/DOC-003/publish", actor="ricardo")
     penalty, = [r for r in client.get("/api/rules").json() if r["field"] == "penalty"]
     assert penalty["expected"] == 8
     assert client.get("/api/policies/DOC-002").json()["status"] == "substituída"
@@ -155,10 +167,11 @@ def test_persistence_and_reset(db):
         revise(client)
     db.dispose()
     with TestClient(create_app(db)) as client:
+        client.headers.update(headers())
         assert len(client.get("/api/exceptions").json()) == 3
         assert client.get(f"/api/contracts/{MAIN}").json()["version"]["number"] == 2
-        post(client, "/demo/reset", {"confirm": False}, 400)
-        post(client, "/demo/reset", {"confirm": True})
+        post(client, "/demo/reset", {"confirm": False}, 400, actor="ricardo")
+        post(client, "/demo/reset", {"confirm": True}, actor="ricardo")
         assert len(client.get("/api/exceptions").json()) == 2
         assert client.get(f"/api/contracts/{MAIN}").json()["version"]["number"] == 1
 
@@ -176,7 +189,7 @@ def test_upload_and_benchmark(client):
 
 
 def test_query_always_generates_and_excludes_uploads(client, monkeypatch):
-    from backend.app import generation
+    from backend.app import llm
 
     monkeypatch.setenv("NEURALAKE_API_KEY", "test-key")
     client.post("/api/documents/upload", files={"file": ("privado.txt", "DataCloud marcador privado", "text/plain")})
@@ -189,7 +202,7 @@ def test_query_always_generates_and_excludes_uploads(client, monkeypatch):
             "model": "text", "choices": [{"message": {"content": "A exceção é específica (DOC‑007) e a política exige aprovação [DOC‑002 4.3]."}}],
         })
 
-    monkeypatch.setattr(generation.httpx, "post", respond)
+    monkeypatch.setattr(llm.httpx, "post", respond)
     task = {"task": "Qual multa pode ser aplicada ao novo contrato da DataCloud? marcador privado"}
     result = post(client, "/context/query", task)
     assert result["answer"].startswith("A exceção é específica")
@@ -210,7 +223,7 @@ def test_privacy_query_uses_current_contract_version(client, monkeypatch):
     monkeypatch.setenv("NEURALAKE_API_KEY", "test-key")
     sent = {}
 
-    def capture(task, date, documents, key):
+    def capture(task, date, documents, **_):
         sent.update({doc["id"]: doc for doc in documents})
         return {"status": "generated", "answer": "Avaliação pendente. [DOC-005]", "sources": ["DOC-005"]}
 
@@ -234,7 +247,7 @@ def test_query_reports_provider_failure_without_local_answer(client, monkeypatch
     monkeypatch.setenv("NEURALAKE_API_KEY", "")
     assert set(post(client, "/context/query", task, 503)) == {"detail"}
     monkeypatch.setenv("NEURALAKE_API_KEY", "test-key")
-    monkeypatch.setattr(main, "synthesize", lambda *_: {"status": "unavailable"})
+    monkeypatch.setattr(main, "synthesize", lambda *_, **__: {"status": "unavailable"})
     assert set(post(client, "/context/query", task, 502)) == {"detail"}
 
 
@@ -243,7 +256,7 @@ def test_query_stream_sends_real_graph_path_before_answer(client, monkeypatch):
     from backend.app import main
 
     monkeypatch.setenv("NEURALAKE_API_KEY", "test-key")
-    monkeypatch.setattr(main, "synthesize", lambda *_: {
+    monkeypatch.setattr(main, "synthesize", lambda *_, **__: {
         "status": "generated", "answer": "Autorização histórica. [DOC-007]", "sources": ["DOC-007"],
     })
     response = client.post("/api/context/query/stream", json={

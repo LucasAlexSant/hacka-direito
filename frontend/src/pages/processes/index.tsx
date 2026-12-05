@@ -40,6 +40,8 @@ export function Processes({revision, busy, run, docLink, selected, select, openC
   const [draft, setDraft] = useState<WizardDraft>(() => emptyWizard(currentProfile()))
   const [progress, setProgress] = useState<Record<string, Progress>>({})
   const [extractedAt, setExtractedAt] = useState(0)
+  /** Sala criada pela última peça avulsa (`matched: false`). Mostra o aviso "Completar ficha" até a pessoa trocar de sala. */
+  const [piecedRoom, setPiecedRoom] = useState('')
   const id = rows.some(r => r.id === selected) ? selected : rows[0]?.id || ''
   // Só busca o detalhe com a lista da revisão atual: após uma remoção, a lista antiga ainda cita o processo apagado.
   const item = useData<Row>(current && id ? '/processes/' + encodeURIComponent(id) : '', empty, revision)
@@ -51,13 +53,19 @@ export function Processes({revision, busy, run, docLink, selected, select, openC
     const result = await run('/processes', data, 'Leitura e verificação do processo')
     if (result) {
       select(result.id)
+      setPiecedRoom(result.matched === false ? result.id : '')
       const added = result.added ?? (result.case_documents?.length === 1 ? result.case_documents[0].id : undefined)
       await afterAttach(result.id, {...result, added})
     }
   }
   async function sample() {
     const result = await run('/processes/sample?completo=true', {}, 'Anexação do processo de exemplo')
-    if (result) select(result.id)
+    if (result) choose(result.id)
+  }
+  /** Troca de sala pela lista, pelas relações ou pelo exemplo. Tira o aviso de sala criada por peça. */
+  function choose(roomId: string) {
+    setPiecedRoom('')
+    select(roomId)
   }
   /** Fecha o assistente e seleciona a sala. Sala criada zera o rascunho para a próxima. */
   function openRoom(roomId: string, created: boolean) {
@@ -121,12 +129,14 @@ export function Processes({revision, busy, run, docLink, selected, select, openC
     </div>}
 
     {!ready ? <ProcessesSkeleton/>
-      : !rows.length ? <Onboarding busy={busy} onFile={upload} sample={sample}/>
+      : !rows.length ? <Onboarding busy={busy} onCreate={() => setCreating(true)} onFile={upload} sample={sample}/>
       : <div className="grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
-        <ProcessList rows={visible} total={rows.length} id={id} query={query} setQuery={setQuery} select={select}/>
+        <ProcessList rows={visible} total={rows.length} id={id} query={query} setQuery={setQuery} select={choose}
+          busy={busy} sample={sample}/>
         {item.id === id ? <ProcessDetail key={id} item={item} revision={revision} busy={busy} roles={roles} run={run}
-          docLink={docLink} select={select} openContract={openContract} remove={remove} extract={extract}
-          summarize={summarize} afterAttach={afterAttach} progress={progress} extractedAt={extractedAt} refresh={refresh}/>
+          docLink={docLink} select={choose} openContract={openContract} remove={remove} extract={extract}
+          summarize={summarize} afterAttach={afterAttach} progress={progress} extractedAt={extractedAt} refresh={refresh}
+          fromPiece={piecedRoom === id} dismissFromPiece={() => setPiecedRoom('')}/>
           : <DetailSkeleton/>}
       </div>}
     {creating && <NewRoomWizard draft={draft} setDraft={setDraft} today={today} roles={roles} revision={revision} refresh={refresh}
@@ -134,7 +144,7 @@ export function Processes({revision, busy, run, docLink, selected, select, openC
   </div>
 }
 
-function Onboarding({busy, onFile, sample}: {busy: boolean; onFile: (file: File) => void; sample: () => void}) {
+function Onboarding({busy, onCreate, onFile, sample}: {busy: boolean; onCreate: () => void; onFile: (file: File) => void; sample: () => void}) {
   const [dragging, setDragging] = useState(false)
   return <div className="space-y-6">
     <div onDragOver={e => {e.preventDefault(); if (!busy) setDragging(true)}} onDragLeave={() => setDragging(false)}
@@ -150,8 +160,9 @@ function Onboarding({busy, onFile, sample}: {busy: boolean; onFile: (file: File)
         <p className="text-sm leading-relaxed text-mute">Arraste o arquivo para cá ou escolha no computador. Aceita PDF com texto, TXT, Markdown ou o JSON da API pública do DataJud. A peça entra na sala do mesmo número CNJ, ou cria uma sala.</p>
       </div>
       <div className="flex flex-wrap justify-center gap-2">
-        <FilePicker disabled={busy} onFiles={files => onFile(files[0])} label={busy ? 'Processando…' : 'Anexar processo'} variant="primary"/>
-        <Button variant="secondary" disabled={busy} onClick={sample}><FileSearch size={16}/> Carregar exemplo</Button>
+        <Button variant="primary" disabled={busy} onClick={onCreate}><Plus size={16}/> Criar sala</Button>
+        <FilePicker disabled={busy} onFiles={files => onFile(files[0])} label={busy ? 'Processando…' : 'Anexar uma peça'} variant="secondary"/>
+        <Button variant="secondary" disabled={busy} onClick={sample}><FileSearch size={16}/> Ver exemplo</Button>
       </div>
     </div>
     <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -163,8 +174,8 @@ function Onboarding({busy, onFile, sample}: {busy: boolean; onFile: (file: File)
   </div>
 }
 
-function ProcessList({rows, total, id, query, setQuery, select}: {rows: Row[]; total: number;
-  id: string; query: string; setQuery: (q: string) => void; select: (id: string) => void}) {
+function ProcessList({rows, total, id, query, setQuery, select, busy, sample}: {rows: Row[]; total: number;
+  id: string; query: string; setQuery: (q: string) => void; select: (id: string) => void; busy: boolean; sample: () => void}) {
   const groups: [string, Row[]][] = [['Com número CNJ', rows.filter(r => r.number)], ['Sem número CNJ', rows.filter(r => !r.number)]]
   return <aside className="space-y-3 xl:sticky xl:top-24">
     <div className="flex items-center justify-between px-1">
@@ -203,6 +214,9 @@ function ProcessList({rows, total, id, query, setQuery, select}: {rows: Row[]; t
     </ul>
     </div>)}
     {!rows.length && <Hint className="px-1">Nenhuma sala encontrada.</Hint>}
+    <div className="px-1 pt-1">
+      <Button size="sm" variant="link" disabled={busy} onClick={sample}>Carregar exemplo</Button>
+    </div>
   </aside>
 }
 
@@ -234,10 +248,12 @@ function useWide() {
 }
 
 function ProcessDetail({item, revision, busy, roles, run, docLink, select, openContract, remove, extract, summarize,
-  afterAttach, progress, extractedAt, refresh}: {item: Row; revision: number; busy: boolean; roles: Record<string, string[]>; run: Run;
+  afterAttach, progress, extractedAt, refresh, fromPiece, dismissFromPiece}: {item: Row; revision: number; busy: boolean; roles: Record<string, string[]>; run: Run;
   docLink: DocLink; select: (id: string) => void; openContract: (id: string) => void; remove: (id: string) => void;
   extract: (processId: string, doc: string) => void; summarize: (processId: string, doc: string) => void;
-  afterAttach: (processId: string, detail: Row) => void; progress: Record<string, Progress>; extractedAt: number; refresh: () => void}) {
+  afterAttach: (processId: string, detail: Row) => void; progress: Record<string, Progress>; extractedAt: number; refresh: () => void;
+  /** Sala acabou de ser criada por peça avulsa, sem ficha. */
+  fromPiece: boolean; dismissFromPiece: () => void}) {
   /** Aba aberta. Fica aqui, então dura enquanto a sala está na tela; `key={id}` em `Processes` recria este componente
    * ao trocar de sala, e a aba volta ao Painel. */
   const [tab, setTab] = useState('painel')
@@ -341,6 +357,10 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
   else panel = <RelationsPanel item={item} revision={revision} docLink={docLink} openContract={openContract} select={select}/>
 
   return <article aria-labelledby="process-title" className="min-w-0 space-y-5">
+    {fromPiece && <Notice tone="brand" role="status" onClose={dismissFromPiece}
+      action={<Button size="sm" onClick={() => edit()}>Completar ficha</Button>}>
+      Sala criada a partir da peça. Complete a ficha para ver prazos, teses e análises no lugar certo.
+    </Notice>}
     <section className="overflow-hidden rounded-2xl bg-paper shadow-card ring-1 ring-line">
       <div className="space-y-6 p-6 md:p-7">
         <RoomHeader item={item} revision={revision} busy={busy} run={run} remove={() => remove(item.id)} docLink={docLink}

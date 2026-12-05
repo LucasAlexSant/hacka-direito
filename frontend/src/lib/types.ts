@@ -82,7 +82,7 @@ export type HearingClaim = {texto: string; fontes: string[]}
 export type HearingAnswer = {contra: string; texto: string; fontes: string[]}
 export type HearingQuestion = {para: PartySide; texto: string; motivo: string; fontes: string[]}
 /** Simulação gravada (`GET /processes/{id}/hearing/simulations/{sim}`, simulador fase 2). */
-export type HearingSimulation = {id: string; process: string; theses: string[]; client: PartySide; date: string
+export type HearingSimulation = {id: string; process: string; theses: string[]; client: PartySide; date: string; outdated?: boolean
   provider: string | null; model: string | null; dossier: HearingDossier
   result: {status: 'generated' | 'unavailable'; roteiro: HearingStep<HearingScript>; temas_sem_prova: HearingStep<HearingClaim>
     por_tese: Record<string, {contra_argumentos: HearingStep<HearingClaim>; respostas: HearingStep<HearingAnswer>

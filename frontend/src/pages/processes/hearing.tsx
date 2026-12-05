@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { Trash2 } from 'lucide-react'
 import { ApiError, api, waitForJob } from '../../lib/api'
-import { cn } from '../../lib/utils'
+import { cn, day } from '../../lib/utils'
 import type { Argument, DocLink, HearingDossier, HearingLoose, HearingSimulation, HearingStep, HearingThesis, Side, Tone } from '../../lib/types'
 import { Badge, Button, Hint, Notice, SectionTitle, Skeleton } from '../../components/ui'
 
@@ -21,6 +22,11 @@ export function HearingPanel({processId, client, theses, edit, docLink}: {proces
   const [simError, setSimError] = useState('')
   // 503 do servidor: sem provedor de IA aprovado e configurado. O botão fica desativado até recarregar a tela.
   const [blocked, setBlocked] = useState(false)
+  // Histórico das simulações da sala (spec seção 6, item 5). `null` enquanto carrega.
+  const [history, setHistory] = useState<HearingSimulation[] | null>(null)
+  const [historyError, setHistoryError] = useState('')
+  const [deleteError, setDeleteError] = useState('')
+  const base = '/processes/' + encodeURIComponent(processId) + '/hearing/simulations'
   // Só vale o que ainda está no quadro: tese apagada ou desconfirmada sai da simulação.
   const ids = picked.filter(id => theses.some(t => t.id === id))
   const key = ids.join(',')
@@ -37,11 +43,22 @@ export function HearingPanel({processId, client, theses, edit, docLink}: {proces
     return () => {alive = false}
   }, [processId, key])
 
+  useEffect(() => {
+    setHistory(null)
+    setDeleteError('')
+    reloadHistory()
+  }, [base])
+
+  function reloadHistory() {
+    return api(base)
+      .then((data: HearingSimulation[]) => {setHistory(data); setHistoryError('')})
+      .catch((e: Error) => setHistoryError(e.message))
+  }
+
   // A simulação é uma tarefa: o job informa a etapa; ao concluir, a simulação é lida pelo GET por id.
   async function simulate() {
     setSimError(''); setSimulation(null); setStage('na fila')
     try {
-      const base = '/processes/' + encodeURIComponent(processId) + '/hearing/simulations'
       const job = await api(base, {theses: ids})
       const done = await waitForJob(job.id, setStage)
       if (!done.result?.id) throw new Error('A simulação não devolveu identificador.')
@@ -51,7 +68,31 @@ export function HearingPanel({processId, client, theses, edit, docLink}: {proces
       setSimError((e as Error).message)
     } finally {
       setStage(null)
+      void reloadHistory()
     }
+  }
+
+  // Mostra no bloco de resultado uma simulação anterior, lida pelo GET por id.
+  async function open(sim: string) {
+    setSimError('')
+    try {
+      setSimulation(await api(base + '/' + encodeURIComponent(sim)))
+    } catch (e) {
+      setSimError((e as Error).message)
+    }
+  }
+
+  // Apaga só depois de confirmar. Recusa do servidor (403, por exemplo) aparece na tela sem derrubá-la.
+  async function remove(sim: HearingSimulation) {
+    if (!confirm(`Apagar a simulação de ${day(sim.date)}? Ela sai do histórico e não pode ser recuperada.`)) return
+    setDeleteError('')
+    try {
+      await api('/processes/' + encodeURIComponent(processId) + '/hearing/simulations/' + encodeURIComponent(sim.id), undefined, 'DELETE')
+      if (simulation?.id === sim.id) setSimulation(null)
+    } catch (e) {
+      setDeleteError((e as Error).message)
+    }
+    void reloadHistory()
   }
 
   if (!client) return <Notice tone="warn" action={<Button size="sm" variant="primary" onClick={() => edit()}>Completar ficha</Button>}>
@@ -98,7 +139,31 @@ export function HearingPanel({processId, client, theses, edit, docLink}: {proces
         {stage && <span role="status" className="text-sm text-mute">Etapa: {stage}</span>}
       </div>
       {simError && <Notice tone="danger" role="alert">{simError}</Notice>}
-      {simulation && <SimulationResult simulation={simulation} docLink={docLink}/>}
+      {simulation && <div className="space-y-4">
+        <p className="text-xs text-mute">Simulação de {day(simulation.date)}</p>
+        <SimulationResult simulation={simulation} docLink={docLink}/>
+      </div>}
+    </section>
+
+    <section aria-label="Simulações anteriores" className="space-y-3">
+      <SectionTitle count={history?.length}>Simulações anteriores</SectionTitle>
+      {deleteError && <Notice tone="danger" role="alert">{deleteError}</Notice>}
+      {historyError && <Notice tone="danger" role="alert">{historyError}</Notice>}
+      {!history ? !historyError && <div role="status" aria-label="Carregando simulações anteriores">
+          <Skeleton className="h-14 rounded-xl"/></div>
+        : !history.length ? <Hint>Nenhuma simulação ainda. Ao simular, o resultado fica guardado aqui.</Hint>
+        : <ul className="divide-y divide-line overflow-hidden rounded-xl bg-paper ring-1 ring-line">
+          {history.map(sim => <li key={sim.id} className="flex flex-wrap items-center gap-3 p-3">
+            <button type="button" onClick={() => open(sim.id)}
+              className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 rounded-md text-left hover:text-brand">
+              <span className="text-sm font-medium text-ink">{day(sim.date)}</span>
+              <span className="font-mono text-xs text-mute">{sim.theses.join(', ')}</span>
+              {sim.outdated && <Badge tone="amber">Desatualizada</Badge>}
+            </button>
+            <Button size="sm" variant="ghost" className="text-danger hover:bg-danger-soft" onClick={() => remove(sim)}>
+              <Trash2 size={14} aria-hidden="true"/>Apagar</Button>
+          </li>)}
+        </ul>}
     </section>
   </div>
 }

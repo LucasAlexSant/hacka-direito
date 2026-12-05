@@ -956,6 +956,63 @@ def create_app(db=engine, corpus=None):
             record = pieces_or_409(room(s, id, actor))
             return hearing.dossier(s, record, data.theses)
 
+    @app.post("/api/processes/{id}/hearing/simulations", tags=["Processos"], status_code=202)
+    def create_simulation(id: str, data: HearingPrepIn, actor: auth.Actor):
+        """Simulação da audiência com os três agentes (fase 2), como tarefa. As recusas são as da preparação (409 e 422);
+        sem provedor aprovado, 503 antes de qualquer envio. Grava em `hearing_simulations` e na governança."""
+        with session() as s:
+            record = pieces_or_409(room(s, id, actor))
+            dossier = hearing.dossier(s, record, data.theses)
+            ai_ready(record)
+            snap = cases.snapshot(cases.ordered(s, record))
+            theses = sorted(t["id"] for t in dossier["theses"])
+            arguments = hearing.arguments_hash(dossier)
+            key = jobslib.cache_key("simulacao", id, ",".join(theses), json.dumps(snap, sort_keys=True), arguments,
+                                    hearing.PROMPT_VERSION)
+        only = ai_only(record)
+
+        def work(report):
+            report("simulando a audiência")
+            log = []
+            try:
+                with session() as s:
+                    result = hearing.simulate(s, record, dossier, log=log, only=only)
+                report("gravando a simulação")
+                used = [t for t in log if t.get("provider")]
+                entry = {"id": "SIM-" + uuid4().hex[:12], "process": id, "theses": theses, "client": dossier["client"],
+                         "snapshot": snap, "arguments_hash": arguments, "dossier": dossier, "result": result,
+                         "provider": used[-1]["provider"] if used else None,
+                         "model": used[-1].get("model") if used else None, "prompt_version": hearing.PROMPT_VERSION,
+                         "actor": actor, "date": today(), "created": time.time()}
+                with session(True) as s:
+                    s.put("hearing_simulations", entry["id"], **{k: v for k, v in entry.items() if k != "id"})
+                return entry
+            finally:
+                # A telemetria vai para a governança mesmo se a simulação falhar no meio.
+                with session(True) as s:
+                    for telemetry in log:
+                        governance.record(s, actor, telemetry)
+
+        return jobs.submit("simulacao", key, actor, work)
+
+    @app.get("/api/processes/{id}/hearing/simulations", tags=["Processos"])
+    def list_simulations(id: str, actor: auth.Actor):
+        """Simulações da sala, a mais recente primeiro."""
+        with session() as s:
+            room(s, id, actor)
+            rows = [row for row in s.all("hearing_simulations") if row["process"] == id]
+        return sorted(rows, key=lambda row: (row["date"], row.get("created", 0)), reverse=True)
+
+    @app.get("/api/processes/{id}/hearing/simulations/{sim}", tags=["Processos"])
+    def get_simulation(id: str, sim: str, actor: auth.Actor):
+        """Uma simulação da sala."""
+        with session() as s:
+            room(s, id, actor)
+            row = s.get("hearing_simulations", sim)
+        if not row or row["process"] != id:
+            raise HTTPException(404, "Simulação não encontrada nesta sala.")
+        return row
+
     @app.post("/api/processes/{id}/documents/{doc}/digest", tags=["Processos"], status_code=202)
     def digest_piece(id: str, doc: str, actor: auth.Actor):
         """Resumo da peça por IA, como tarefa. O resumo não é fonte: nas análises ele entra como `resumos_das_pecas`."""

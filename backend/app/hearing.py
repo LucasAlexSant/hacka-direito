@@ -7,6 +7,7 @@ contrária ligadas a elas. `weaknesses` aponta, por tese, o que a parte contrár
 Fase 2: `simulate` roda os cinco passos de rodadas fixas (seção 4) só por `generation.chat`, nunca por `llm` nem por
 provedor direto. Não grava: quem chama guarda o resultado.
 """
+import hashlib
 import json
 
 from . import arguments as argslib, consistency, generation
@@ -159,6 +160,14 @@ def weaknesses(arg, opposing, client_theses=None):
 # ---------------------------------------------------------------- simulação com os três agentes (fase 2)
 
 PROMPT_VERSION = "simulador-2026-12-05"
+
+
+def arguments_hash(dossier):
+    """Hash do lado do cliente, das teses escolhidas e das teses da parte contrária, como o modelo as recebe."""
+    payload = [dossier["client"], dossier["theses"], dossier["opposing"]]
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
 MAX_ATTACKS = 4
 MAX_QUESTIONS = 5
 MAX_TOKENS = 1500

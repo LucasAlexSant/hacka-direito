@@ -15,7 +15,7 @@ TABLES = """sources documents document_sections entities relationships suppliers
 contract_versions clauses policies policy_versions rules exceptions approvals reviews findings
 evidences decisions audit_events simulation_state evaluations impact_tasks search_index processes
 extractions jobs transmissions llm_calls delegations notifications
-arguments digests case_analyses case_chats case_tasks case_notes""".split()
+arguments digests case_analyses case_chats case_tasks case_notes hearing_simulations""".split()
 # Registros de rastreabilidade: sobrevivem ao reset da demonstração.
 LOG_TABLES = ("transmissions", "llm_calls", "jobs")
 metadata = MetaData()

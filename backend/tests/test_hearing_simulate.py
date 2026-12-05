@@ -4,14 +4,16 @@
 A sala é a de exemplo completa (dados sintéticos); as teses são cadastradas à mão.
 """
 import json
+import time
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 
-from backend.app import auth, generation, hearing
+from backend.app import auth, generation, hearing, llm
 from backend.app.main import create_app
-from backend.app.processes import mask_names
+from backend.app.processes import mask_names, meta
 from backend.app.store import Store
 
 INCIDENT = "A ré comunicou o incidente com atraso."
@@ -259,3 +261,120 @@ def test_pontos_fracos_do_encerramento_ficam_em_cada_tese(client, monkeypatch):
     for tid in (ids["incident"], ids["fine"]):
         assert result["por_tese"][tid]["pontos_fracos"] == [{"texto": "Sem prova do incidente.", "fontes": [first]}]
     assert result["temas_sem_prova"] == [{"texto": "Envio do incidente.", "fontes": [first]}]
+
+
+# ---------------------------------------------------------------- rotas de simulação (T019)
+
+PERSON = "Maria Sintética da Silva"
+
+
+def submit(client, pid, ids):
+    return client.post(f"/api/processes/{pid}/hearing/simulations", json={"theses": ids})
+
+
+def wait_job(client, job):
+    for _ in range(400):
+        current = client.get(f"/api/jobs/{job['id']}").json()
+        if current["status"] != "em andamento":
+            break
+        time.sleep(0.02)
+    assert current["status"] == "concluída", current
+    return current["result"]
+
+
+def stored(client, table):
+    with client.engine.begin() as conn:
+        return Store(conn).all(table)
+
+
+def piece_id(client, pid, piece):
+    with client.engine.begin() as conn:
+        s = Store(conn)
+        record = s.get("processes", pid)
+        docs = (s.get("documents", i) for i in record["documents"])
+        return next(d["id"] for d in docs if meta(d).get("piece") == piece)
+
+
+def test_sem_provedor_aprovado_responde_503_e_nao_grava(client, monkeypatch):
+    monkeypatch.setenv("LEXGRAPH_APPROVED_PROVIDERS", "")
+    monkeypatch.setattr(generation, "chat", lambda *a, **k: pytest.fail("a rota não pode chamar o modelo"))
+    pid, ids = scenario(client)
+    before = (len(stored(client, "hearing_simulations")), len(stored(client, "transmissions")))
+    response = submit(client, pid, [ids["incident"]])
+    assert response.status_code == 503, response.text
+    assert (len(stored(client, "hearing_simulations")), len(stored(client, "transmissions"))) == before
+
+
+def test_sala_em_segredo_chama_o_modelo_so_com_only_local(client, monkeypatch):
+    monkeypatch.setenv("LEXGRAPH_APPROVED_PROVIDERS", "local")
+    monkeypatch.setenv("LEXGRAPH_LOCAL_LLM_URL", "http://127.0.0.1:9/v1/chat/completions")
+    pid, ids = scenario(client)
+    assert client.patch(f"/api/processes/{pid}", json={"secret": True}).status_code == 200
+    model = Model()
+    monkeypatch.setattr(generation, "chat", model)
+    response = submit(client, pid, [ids["incident"]])
+    assert response.status_code == 202, response.text
+    wait_job(client, response.json())
+    assert len(model.calls) == 2 + 3 * 1
+    assert all(c["only"] == {"local"} for c in model.calls)
+
+
+def test_envio_sem_nomes_de_pessoas_e_telemetria_em_transmissions(client, monkeypatch):
+    monkeypatch.setenv("NEURALAKE_API_KEY", "test-key")
+    monkeypatch.setenv("LEXGRAPH_APPROVED_PROVIDERS", "neuralake")
+    pid, _ = scenario(client)
+    response = client.put(f"/api/processes/{pid}/parties", json={"parties": [
+        {"name": PERSON, "side": "Polo ativo", "role": "autora"}]})
+    assert response.status_code == 200, response.text
+    named = add_thesis(client, pid, piece_id(client, pid, "petição inicial"), "Polo ativo", "fato",
+                       f"{PERSON} comunicou o incidente com atraso.")
+    sent = []
+
+    def respond(url, **kwargs):
+        messages = kwargs["json"]["messages"]
+        step = STEP[messages[0]["content"]]
+        payload = json.loads(messages[1]["content"])
+        sent.append(kwargs["json"])
+        answer = default(step, payload, next(iter(payload["fontes"]), "DOC-000"))
+        return httpx.Response(200, request=httpx.Request("POST", url), json={
+            "model": "text", "usage": {"prompt_tokens": 40, "completion_tokens": 9},
+            "choices": [{"message": {"content": json.dumps(answer, ensure_ascii=False)}}]})
+
+    monkeypatch.setattr(llm.httpx, "post", respond)
+    response = submit(client, pid, [named["id"]])
+    assert response.status_code == 202, response.text
+    wait_job(client, response.json())
+    dumped = json.dumps(sent, ensure_ascii=False)
+    assert len(sent) == 2 + 3 * 1
+    assert PERSON not in dumped and "Maria Sintética" not in dumped and "[PARTE]" in dumped
+    transmissions = client.get("/api/governance/transmissions").json()
+    simulated = [t for t in transmissions if t["purpose"].startswith("simulador")]
+    assert len(simulated) == 2 + 3 * 1
+    assert all(t["provider"] == "neuralake" for t in simulated)
+
+
+def test_mesma_entrada_reaproveita_o_job_e_as_consultas_devolvem_a_simulacao(client, monkeypatch):
+    monkeypatch.setenv("NEURALAKE_API_KEY", "test-key")
+    monkeypatch.setenv("LEXGRAPH_APPROVED_PROVIDERS", "neuralake")
+    pid, ids = scenario(client)
+    model = Model()
+    monkeypatch.setattr(generation, "chat", model)
+    first = submit(client, pid, [ids["incident"]])
+    assert first.status_code == 202, first.text
+    result = wait_job(client, first.json())
+    again = submit(client, pid, [ids["incident"]])
+    assert again.status_code == 202 and again.json()["id"] == first.json()["id"]
+    wait_job(client, again.json())
+    assert len(model.calls) == 2 + 3 * 1
+
+    listed = client.get(f"/api/processes/{pid}/hearing/simulations").json()
+    assert [row["id"] for row in listed] == [result["id"]]
+    assert listed[0]["theses"] == [ids["incident"]] and listed[0]["result"]["status"] == "generated"
+    assert client.get(f"/api/processes/{pid}/hearing/simulations/{result['id']}").json() == listed[0]
+    assert client.get(f"/api/processes/{pid}/hearing/simulations/SIM-inexistente").status_code == 404
+
+    second = submit(client, pid, [ids["incident"], ids["fine"]])
+    newer = wait_job(client, second.json())
+    listed = client.get(f"/api/processes/{pid}/hearing/simulations").json()
+    assert [row["id"] for row in listed] == [newer["id"], result["id"]]
+    assert len(model.calls) == 2 + 3 * 1 + 2 + 3 * 2

@@ -14,7 +14,8 @@ from .config import ROOT, setting
 TABLES = """sources documents document_sections entities relationships suppliers contracts
 contract_versions clauses policies policy_versions rules exceptions approvals reviews findings
 evidences decisions audit_events simulation_state evaluations impact_tasks search_index processes
-extractions jobs transmissions llm_calls delegations notifications""".split()
+extractions jobs transmissions llm_calls delegations notifications
+arguments digests case_analyses case_chats case_tasks case_notes""".split()
 # Registros de rastreabilidade: sobrevivem ao reset da demonstração.
 LOG_TABLES = ("transmissions", "llm_calls", "jobs")
 metadata = MetaData()
@@ -31,7 +32,7 @@ INDEXES = {
 }
 TYPES = """Organization Department Person Supplier Contract ContractVersion Clause Policy PolicyVersion
 Rule LegalNorm Document Evidence Approval Exception Risk Obligation Review Decision Conversation Email
-LegalCase""".split()
+LegalCase Argument""".split()
 RELATIONS = {
     "CONTRACT_HAS_CLAUSE": ("Contract", "Clause"),
     "CONTRACT_HAS_VERSION": ("Contract", "ContractVersion"),
@@ -74,6 +75,15 @@ RELATIONS = {
     "CASE_CITES_PRECEDENT": ("LegalCase", "LegalNorm"),
     "CASE_INVOLVES_PARTY": ("LegalCase", "*"),
     "CASE_RELATES_TO_CONTRACT": ("LegalCase", "Contract"),
+    # Peças da sala (substitui DOCUMENT_SUPPORTS peça→processo nas salas novas e migradas).
+    "CASE_HAS_DOCUMENT": ("LegalCase", "Document"),
+    # Mapa de argumentos da sala (fase 2): só teses confirmadas entram no grafo.
+    "CASE_HAS_ARGUMENT": ("LegalCase", "Argument"),
+    "ARGUMENT_IN_DOCUMENT": ("Argument", "Document"),
+    "ARGUMENT_REBUTS_ARGUMENT": ("Argument", "Argument"),
+    "ARGUMENT_BASED_ON_NORM": ("Argument", "LegalNorm"),
+    "ARGUMENT_SUPPORTED_BY": ("Argument", "Document"),
+    "DECISION_RULES_ON": ("Document", "Argument"),
 }
 # Perfis simulados: nome, departamento e permissões (ver `permissions.py`).
 ROLES = {

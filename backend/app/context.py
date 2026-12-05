@@ -25,6 +25,29 @@ def search(s, query):
     return sorted(scores, key=lambda item: (-item[1], item[0]["id"]))
 
 
+SEARCH_STOP = {"a", "o", "de", "da", "do", "que", "em", "para", "e", "qual"}
+
+
+def search_sections(s, query, document_ids, k=10):
+    """Seções só das peças informadas, pelo mesmo BM25 de `search`. Devolve (doc_id, seção, texto, score), os k melhores."""
+    wanted = set(document_ids)
+    rows = [row for row in s.all("document_sections") if row["document"] in wanted]
+    terms = set(tokens(query)) - SEARCH_STOP
+    if not rows or not terms:
+        return []
+    inventory = [Counter(tokens(row["section"] + " " + row["text"])) for row in rows]
+    df = {term: sum(term in counts for counts in inventory) for term in terms}
+    average = sum(sum(counts.values()) for counts in inventory) / len(inventory)
+    scored = []
+    for row, counts in zip(rows, inventory):
+        norm = 1.2 * (0.25 + 0.75 * sum(counts.values()) / max(average, 1))
+        score = sum(log(1 + (len(inventory) - df[t] + .5) / (df[t] + .5)) * 2.2 * counts[t] / (counts[t] + norm)
+                    for t in terms)
+        if score > 0:
+            scored.append((row["document"], row["section"], row["text"], score))
+    return sorted(scored, key=lambda item: (-item[3], item[0], item[1]))[:k]
+
+
 def graph(s, root=None, depth=1, relation=None, current=False, target=None, corpus=None, limit=40, budget=600):
     """Vizinhança de `root` por busca em largura.
 

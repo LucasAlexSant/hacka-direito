@@ -1,8 +1,8 @@
 import {
   Activity, BookOpen, CalendarClock, ClipboardCheck, Database, FileSearch, FileText, Gavel, LayoutDashboard,
-  Network, Scale, Search, Settings, ShieldCheck, TestTube2, TriangleAlert, Zap, type LucideIcon,
+  Network, PenLine, Scale, Search, Settings, ShieldCheck, TestTube2, TriangleAlert, Users, Zap, type LucideIcon,
 } from 'lucide-react'
-import type { Tone } from './types'
+import type { PartySide, Side, Tone } from './types'
 
 export const MAIN = 'CTR-2026-042'
 
@@ -43,10 +43,19 @@ export const analysisModes: [string, string, string, LucideIcon][] = [
   ['resumo', 'Resumo', 'O caso, os pedidos, a conferência das citações e os prazos.', FileText],
   ['criticos', 'Pontos críticos', 'O que exige ação, do mais grave para o menos grave.', TriangleAlert],
   ['legais', 'Pontos legais', 'Cada lei e súmula: vigência, o que diz e como a peça a usa.', Scale],
-  ['acusacao', 'Polo ativo', 'Argumentos do polo ativo e fragilidades da outra parte.', Gavel],
-  ['defesa', 'Polo passivo', 'Teses do polo passivo e fragilidades das alegações do autor.', ShieldCheck],
+  ['favor_cliente', 'Favor do cliente', 'Argumentos do cliente e fragilidades da parte contrária. Exige o lado do cliente.', Gavel],
+  ['favor_adversario', 'Favor da parte contrária', 'Argumentos da parte contrária e fragilidades do cliente. Exige o lado do cliente.', ShieldCheck],
+  ['responder', 'Responder teses', 'Teses da parte contrária sem resposta, com fatos, provas e dispositivos; esqueleto de minuta.', PenLine],
+  ['audiencia', 'Audiência', 'Fatos controvertidos, perguntas às partes e às testemunhas, provas a apresentar.', Users],
   ['contratos', 'Impacto nos contratos', 'Como o processo afeta a revisão contratual em curso.', FileSearch],
   ['providencias', 'Próximos passos', 'Prazos, citações a corrigir, provas e documentos a reunir.', CalendarClock],
+]
+
+/** Escopos de análise: quais peças da sala entram. */
+export const analysisScopes: [string, string, string][] = [
+  ['todas', 'Todas as peças', 'Toda a sala, na ordem dos autos.'],
+  ['selecao', 'Peças escolhidas', 'Só as peças marcadas abaixo.'],
+  ['desde_ultima_decisao', 'Desde a última decisão', 'A última peça de juízo e as que vieram depois.'],
 ]
 
 export const origins: Record<string, {label: string; tone?: Tone}> = {
@@ -61,6 +70,70 @@ export const levels: Record<string, {tone: Tone; label: string; accent: string}>
   info: {tone: 'muted', label: 'Informação', accent: 'border-l-faint'},
 }
 
+// Espelham `PIECE_TYPES`, `SIDES` e `CLIENT_SIDES` do backend (`processes.py`).
+export const pieceTypes = ['petição inicial', 'contestação', 'réplica', 'decisão interlocutória', 'sentença', 'acórdão',
+  'recurso de apelação', 'agravo de instrumento', 'embargos de declaração', 'laudo pericial', 'ata de audiência',
+  'prova documental', 'movimentação processual', 'outra']
+export const sides: Side[] = ['Polo ativo', 'Polo passivo', 'Juízo', 'Perito', 'Terceiro']
+export const clientSides: [string, string][] = [['', 'Não definido'], ['Polo ativo', 'Polo ativo'], ['Polo passivo', 'Polo passivo']]
+
+// Espelham `AREAS`, `PHASES`, `RISKS` e `PHASE_HINTS` de `backend/app/processes.py`: mudança de um lado pede a do outro.
+export const areas: [string, string][] = [['', 'Não informada'], ['cível', 'Cível'], ['consumidor', 'Consumidor'],
+  ['empresarial', 'Empresarial'], ['trabalhista', 'Trabalhista'], ['tributário', 'Tributário'],
+  ['administrativo', 'Administrativo'], ['penal', 'Penal'], ['outra', 'Outra']]
+export const phases: [string, string, string][] = [
+  ['', 'Não informada', ''],
+  ['pré-processual', 'Pré-processual', 'Ainda não há processo distribuído.'],
+  ['postulatória', 'Postulatória', 'Petição inicial, contestação e réplica.'],
+  ['saneamento', 'Saneamento', 'Decisão saneadora, especificação de provas.'],
+  ['instrutória', 'Instrutória', 'Produção de provas, perícia e audiência.'],
+  ['decisória', 'Decisória', 'Sentença ou julgamento pendente.'],
+  ['recursal', 'Recursal', 'Apelação, agravo ou embargos em andamento.'],
+  ['cumprimento de sentença', 'Cumprimento de sentença', 'Cobrança do título judicial.'],
+  ['execução', 'Execução', 'Penhora e atos de expropriação.'],
+  ['encerrado', 'Encerrado', 'Trânsito em julgado ou baixa definitiva.'],
+]
+export const phaseLabel = (value: string) => phases.find(([id]) => id === value)?.[1] ?? value
+export const risks: [string, string][] = [['provável', 'Provável'], ['possível', 'Possível'], ['remota', 'Remota']]
+
+/** Papéis por polo, para a lista da ficha. "outro" abre um campo de texto. */
+export const roleLists: Record<PartySide, string[]> = {
+  'Polo ativo': ['autor', 'autora', 'requerente', 'exequente', 'reclamante', 'impetrante', 'apelante', 'outro'],
+  'Polo passivo': ['réu', 'ré', 'requerido', 'requerida', 'executado', 'reclamado', 'impetrado', 'apelado', 'outro'],
+}
+
+/** Espelha `AUTHOR`, `JUDGE_PIECES` e `default_side` de `backend/app/processes.py`: polo que apresenta a peça. */
+export function defaultSide(piece: string): Side | null {
+  if (piece === 'contestação') return 'Polo passivo'
+  if (piece === 'réplica' || piece === 'petição inicial') return 'Polo ativo'
+  if (piece === 'decisão interlocutória' || piece === 'sentença' || piece === 'acórdão') return 'Juízo'
+  if (piece === 'laudo pericial') return 'Perito'
+  return null
+}
+
+const pieceHints: [RegExp, string][] = [
+  [/inicial/, 'petição inicial'], [/contesta/, 'contestação'], [/replica/, 'réplica'], [/decis/, 'decisão interlocutória'],
+  [/sentenc/, 'sentença'], [/acord/, 'acórdão'], [/laudo|pericia/, 'laudo pericial'], [/\bata\b|audiencia/, 'ata de audiência'],
+  [/apela/, 'recurso de apelação'], [/agravo/, 'agravo de instrumento'], [/embargos/, 'embargos de declaração'],
+]
+/** Palpite do tipo pelo nome do arquivo. Sem palpite, "outra". O usuário confirma na revisão. */
+export function guessPiece(filename: string) {
+  const name = filename.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  return pieceHints.find(([pattern]) => pattern.test(name))?.[1] ?? 'outra'
+}
+
+/** Prazos sugeridos no assistente. A contagem é feita pelo servidor (`GET /api/prazos`). */
+export const deadlinePresets: {label: string; amount: number; basis: string}[] = [
+  {label: 'Contestação', amount: 15, basis: 'CPC, art. 335'},
+  {label: 'Réplica', amount: 15, basis: 'CPC, arts. 350 e 351'},
+  {label: 'Apelação ou contrarrazões', amount: 15, basis: 'CPC, art. 1.003, § 5º'},
+  {label: 'Embargos de declaração', amount: 5, basis: 'CPC, art. 1.023'},
+  {label: 'Manifestação sem prazo fixado', amount: 5, basis: 'CPC, art. 218, § 3º'},
+  {label: 'Outro', amount: 0, basis: ''},
+]
+export const doubleTermNotice = 'Prazo em dobro (Fazenda Pública, Ministério Público, Defensoria: CPC, arts. 180, 183 e 186; ' +
+  'litisconsortes com advogados de escritórios diferentes, só em autos físicos: art. 229) não é aplicado automaticamente. ' +
+  'Ajuste a quantidade.'
 export const verdictTone: Record<string, Tone> = {'compatível': 'green', 'contraditório': 'red', 'sem evidência': 'amber'}
 export const checkTone: Record<string, [Tone, string]> = {
   falha: ['red', 'falha'], atencao: ['amber', 'atenção'], ok: ['green', 'ok'], 'não verificável': ['muted', 'não verificável'],

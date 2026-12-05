@@ -53,15 +53,18 @@ def order():
     return [PROVIDERS[n] for n in names if n in PROVIDERS]
 
 
-def usable():
-    return [p for p in order() if governance.approved(p.name) and p.configured()]
+def usable(only=None):
+    """Provedores aprovados e configurados. Com `only`, considera só os nomes dados, mesmo fora de
+    LEXGRAPH_LLM_ORDER (sala em segredo usa só `local`)."""
+    pool = order() if only is None else [p for p in PROVIDERS.values() if p.name in only]
+    return [p for p in pool if governance.approved(p.name) and p.configured()]
 
 
-def available():
-    return bool(usable())
+def available(only=None):
+    return bool(usable(only))
 
 
-def complete(messages, *, max_tokens=900, timeout=45, purpose="consulta", documents=(), masked=0):
+def complete(messages, *, max_tokens=900, timeout=45, purpose="consulta", documents=(), masked=0, only=None):
     """Resposta do primeiro provedor aprovado e configurado que responder.
 
     Devolve `text` (None se todos falharem) e `telemetry`: tentativas, latência, tokens, hash do que foi enviado
@@ -69,7 +72,7 @@ def complete(messages, *, max_tokens=900, timeout=45, purpose="consulta", docume
     """
     sent = governance.digest(messages)
     attempts, text, model, tokens = [], None, None, {}
-    for provider in usable():
+    for provider in usable(only):
         started = time.monotonic()
         try:
             response = provider.request(messages, max_tokens, timeout)

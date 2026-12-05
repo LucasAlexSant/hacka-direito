@@ -23,7 +23,8 @@ def context_payload(task, date, documents, chars=2800):
     """Fontes enviadas ao modelo. A primeira fonte pode receber `chars` maior (peças processuais)."""
     return {"question": task, "reference_date": date,
             "sources": {doc["id"]: {"title": doc["title"], "status": doc["status"],
-                                     "text": doc["content"][:chars if i == 0 else 2800]}
+                                     "text": doc["content"][:doc["limit"] if doc.get("limit") is not None
+                                                             else (chars if i == 0 else 2800)]}
                         for i, doc in enumerate(documents)}}
 
 
@@ -47,22 +48,22 @@ def unsupported_sentences(answer, sources):
     return weak
 
 
-def chat(messages, *, max_tokens=900, timeout=45, purpose="extração", names=(), documents=(), log=None):
+def chat(messages, *, max_tokens=900, timeout=45, purpose="extração", names=(), documents=(), log=None, only=None):
     """Resposta em texto livre do provedor aprovado, sem a checagem de citações. None se falhar.
 
     Os dados pessoais de `names` e dos padrões CPF, e-mail e telefone saem mascarados. A telemetria é anexada
-    a `log`, para a operação que chamou gravar em `transmissions` e `llm_calls`.
+    a `log`, para a operação que chamou gravar em `transmissions` e `llm_calls`. `only` restringe os provedores.
     """
     masked_messages, masked = governance.mask_payload(messages, names)
     result = llm.complete(masked_messages, max_tokens=max_tokens, timeout=timeout, purpose=purpose,
-                          documents=documents, masked=masked)
+                          documents=documents, masked=masked, only=only)
     if log is not None:
         log.append(result["telemetry"])
     return result["text"]
 
 
 def synthesize(task, date, documents, *, facts=None, words=120, chars=2800, guidance="", names=(),
-               purpose="consulta"):
+               purpose="consulta", only=None):
     if not documents:
         return {"status": "no_sources"}
     payload = context_payload(task, date, documents, chars)
@@ -95,7 +96,7 @@ def synthesize(task, date, documents, *, facts=None, words=120, chars=2800, guid
         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
     ]
     result = llm.complete(messages, max_tokens=max(650, words * 5), timeout=20 if words <= 120 else 45,
-                          purpose=purpose, documents=[d["id"] for d in documents], masked=masked)
+                          purpose=purpose, documents=[d["id"] for d in documents], masked=masked, only=only)
     telemetry = result["telemetry"]
     if result["text"] is None:
         return {"status": "unavailable", "telemetry": telemetry}

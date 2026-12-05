@@ -84,6 +84,14 @@ def add_business(start, days, tribunal=None):
     return next_business(current, tribunal)
 
 
+def business_days_between(start, end, tribunal=None):
+    """Dias úteis de `start` (exclusive) até `end` (inclusive). Negativo quando `end` é anterior a `start`: então
+    conta os dias úteis de `end` (exclusive) até `start` (inclusive), ou seja, quantos dias úteis se passaram."""
+    if end >= start:
+        return sum(is_business(start + timedelta(days=n), tribunal) for n in range(1, (end - start).days + 1))
+    return -sum(is_business(end + timedelta(days=n), tribunal) for n in range(1, (start - end).days + 1))
+
+
 def deadline(publication, amount, unit="dias úteis", tribunal=None):
     """Prazo calculado a partir da data de publicação ou intimação, com a explicação da contagem."""
     base = UNITS.get(unit.strip().lower())

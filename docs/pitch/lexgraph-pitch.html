@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LexGraph — Pitch</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400..700;1,400..700&family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+:root {
+  --ink: #121A2B;
+  --ink-2: #1C2740;
+  --paper: #F7F5F0;
+  --card: #FCFBF8;
+  --accent: #B4551F;
+  --accent-light: #E58A4E;
+  --muted: #4A5568;
+  --muted-dark: #B9C3D6;
+  --line: #D8D2C6;
+  --line-dark: #34415C;
+  --badge-bg: #F6DCCB;
+  --serif: 'EB Garamond', Georgia, serif;
+  --sans: 'Inter', Arial, sans-serif;
+  --mono: 'JetBrains Mono', 'Courier New', monospace;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { height: 100%; }
+body { background: #0B111D; overflow: hidden; font-family: var(--sans); color: var(--ink); -webkit-font-smoothing: antialiased; }
+
+/* Palco 1920×1080, escalado para caber na janela */
+.stage { position: absolute; left: 50%; top: 50%; width: 1920px; height: 1080px; transform: translate(-50%, -50%) scale(var(--scale, 1)); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45); overflow: hidden; }
+section { position: absolute; inset: 0; padding: 128px; display: none; flex-direction: column; background: var(--paper); color: var(--ink); }
+section.active { display: flex; }
+section.dark { background: var(--ink); color: var(--paper); }
+section.accent { background: var(--accent); color: var(--paper); }
+aside.notes { display: none; }
+
+/* Escala tipográfica: 120 / 72 / 44 / 30 / 24 */
+h1 { font-family: var(--serif); font-size: 120px; font-weight: 600; line-height: 1; letter-spacing: -1px; }
+h2 { font-family: var(--serif); font-size: 72px; font-weight: 600; line-height: 1.08; margin-top: 20px; }
+h3 { font-family: var(--sans); font-size: 30px; font-weight: 600; line-height: 1.25; }
+p { font-size: 30px; line-height: 1.4; }
+p.small { font-size: 24px; line-height: 1.45; }
+.muted { color: var(--muted); }
+section.dark .muted { color: var(--muted-dark); }
+.hl { color: var(--accent-light); }
+.eyebrow { font-family: var(--mono); font-size: 24px; font-weight: 600; letter-spacing: 3px; text-transform: uppercase; color: var(--accent); }
+section.dark .eyebrow { color: var(--accent-light); }
+section.accent .eyebrow { color: var(--paper); }
+.icon { width: 44px; height: 44px; flex-shrink: 0; color: var(--accent); }
+
+/* Entrada dos elementos */
+@keyframes rise { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: translateY(0); } }
+section.active .rise { animation: rise 520ms cubic-bezier(0.2, 0.7, 0.2, 1) both; animation-delay: calc(var(--i, 0) * 110ms); }
+@media (prefers-reduced-motion: reduce) { section.active .rise { animation: none; } }
+
+/* 1. Capa */
+section.capa { justify-content: flex-end; }
+.capa-graph { position: absolute; right: 128px; top: 128px; width: 600px; height: 600px; }
+.capa-body { width: 1000px; display: flex; flex-direction: column; position: relative; }
+.capa-title { margin-top: 24px; }
+.capa-claim { font-family: var(--serif); font-size: 72px; line-height: 1.08; margin-top: 32px; color: var(--paper); }
+.capa-sub { margin-top: 32px; width: 900px; }
+
+/* 2. Problema */
+.problema-grid { display: grid; grid-template-columns: 600px 1fr; gap: 72px; margin-top: 56px; align-items: start; }
+.pergunta { background: var(--card); border-left: 8px solid var(--accent); border-radius: 16px; padding: 40px 44px; display: flex; flex-direction: column; gap: 24px; box-shadow: 0 12px 32px rgba(18, 26, 43, 0.08); }
+.pergunta-texto { font-family: var(--serif); font-size: 44px; line-height: 1.22; font-style: italic; }
+.fontes { display: flex; flex-direction: column; }
+.fonte { display: flex; align-items: center; gap: 32px; padding: 22px 0; border-bottom: 2px solid var(--line); }
+.fonte:first-child { border-top: 2px solid var(--line); }
+.fonte-tag { font-family: var(--mono); font-size: 24px; font-weight: 600; letter-spacing: 2px; text-transform: uppercase; color: var(--accent); width: 190px; flex-shrink: 0; }
+
+/* 3. Riscos */
+.cards3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 32px; margin-top: 56px; }
+.risk { background: var(--ink-2); border: 2px solid var(--line-dark); border-radius: 20px; padding: 44px; display: flex; flex-direction: column; gap: 16px; }
+.risk .icon { width: 56px; height: 56px; color: var(--accent-light); }
+.risk-text { font-size: 24px; line-height: 1.45; color: var(--muted-dark); }
+.fecho { margin-top: 48px; }
+
+/* 4. Solução */
+.flow { display: flex; align-items: stretch; gap: 16px; margin-top: 64px; }
+.step { flex: 1; background: var(--paper); color: var(--ink); border-radius: 20px; padding: 36px 32px; display: flex; flex-direction: column; gap: 12px; }
+.step-num { font-family: var(--mono); font-size: 24px; font-weight: 600; letter-spacing: 2px; color: var(--accent); }
+.step-text { font-size: 24px; line-height: 1.45; color: var(--muted); }
+.arrow { width: 48px; flex-shrink: 0; align-self: center; color: var(--paper); }
+
+/* 5. Contratos */
+.split { display: grid; grid-template-columns: 1fr 720px; gap: 72px; margin-top: 48px; align-items: start; }
+.feats { display: flex; flex-direction: column; }
+.feat { padding: 22px 0; border-bottom: 2px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.feat:first-child { border-top: 2px solid var(--line); }
+.feat-text { font-size: 24px; line-height: 1.45; color: var(--muted); }
+.mock { background: var(--ink); color: var(--paper); border-radius: 24px; padding: 40px; display: flex; flex-direction: column; box-shadow: 0 24px 48px rgba(18, 26, 43, 0.18); }
+.mock-head { font-family: var(--mono); font-size: 24px; font-weight: 600; letter-spacing: 2px; text-transform: uppercase; color: var(--accent-light); }
+.mock-rows { display: flex; flex-direction: column; margin-top: 24px; }
+.mock-row { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 18px 0; border-bottom: 2px solid var(--line-dark); }
+.mock-row:first-child { border-top: 2px solid var(--line-dark); }
+.mock-label { font-size: 24px; color: var(--muted-dark); flex-shrink: 0; }
+.mock-right { display: flex; align-items: center; gap: 16px; }
+.mock-value { font-size: 30px; font-weight: 600; color: var(--paper); text-align: right; }
+.badge { font-size: 24px; font-weight: 600; line-height: 1.3; background: var(--badge-bg); color: var(--ink); padding: 4px 16px; border-radius: 32px; }
+.mock-note { margin-top: 24px; font-size: 24px; color: var(--muted-dark); }
+
+/* 6. Sala */
+.tiles { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 28px; margin-top: 48px; }
+.tile { background: var(--card); border: 2px solid var(--line); border-radius: 20px; padding: 36px; display: flex; flex-direction: column; gap: 14px; }
+.tile-head { display: flex; align-items: center; gap: 16px; }
+.tile-text { font-size: 24px; line-height: 1.45; color: var(--muted); }
+
+/* 7. Confiança */
+table.compare { margin-top: 48px; width: 100%; border-collapse: collapse; font-size: 24px; line-height: 1.4; color: var(--paper); }
+table.compare th { text-align: left; font-weight: 600; background: var(--ink-2); padding: 18px 20px; }
+table.compare th.lex { color: var(--accent-light); }
+table.compare td { padding: 16px 20px; border-bottom: 2px solid var(--line-dark); vertical-align: top; }
+table.compare td.gen { color: var(--muted-dark); }
+
+/* 8. Estado atual */
+.stats { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 48px; margin-top: 56px; }
+.stat { display: flex; flex-direction: column; gap: 12px; border-top: 4px solid var(--accent); padding-top: 24px; }
+.stat-num { font-family: var(--serif); font-size: 120px; line-height: 1; font-weight: 600; color: var(--accent); }
+.stat-label { font-size: 24px; line-height: 1.45; color: var(--muted); }
+.proof { margin-top: 56px; background: var(--ink); color: var(--paper); border-radius: 24px; padding: 44px 48px; display: flex; flex-direction: column; gap: 12px; }
+.proof-head { font-family: var(--mono); font-size: 24px; font-weight: 600; letter-spacing: 2px; text-transform: uppercase; color: var(--accent-light); }
+
+/* 9. Negócio */
+.biz-cols { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 32px; margin-top: 48px; }
+.biz { background: var(--card); border: 2px solid var(--line); border-radius: 20px; padding: 40px; display: flex; flex-direction: column; gap: 20px; }
+.biz-list { font-size: 24px; line-height: 1.45; color: var(--muted); padding-left: 32px; }
+.biz-list li { margin-bottom: 12px; }
+.ph { color: var(--accent); font-weight: 600; }
+
+/* 10. Fechamento */
+.spacer { flex: 1; }
+.ask-row { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+.ask { background: var(--ink-2); border: 2px solid var(--line-dark); border-radius: 20px; padding: 40px; display: flex; flex-direction: column; gap: 12px; }
+.ask-label { font-family: var(--mono); font-size: 24px; font-weight: 600; letter-spacing: 2px; text-transform: uppercase; color: var(--accent-light); }
+
+/* Número da página dentro do slide */
+.page-num { position: absolute; right: 128px; bottom: 56px; font-family: var(--mono); font-size: 24px; color: var(--muted); }
+section.dark .page-num, section.accent .page-num { color: var(--muted-dark); }
+section.accent .page-num { color: var(--paper); }
+
+/* Controles (fora do slide) */
+.controls { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 999px; background: rgba(18, 26, 43, 0.85); color: #F7F5F0; font: 600 14px/1 var(--sans); opacity: 0; transition: opacity 200ms; z-index: 10; }
+body:hover .controls, .controls:focus-within { opacity: 1; }
+.controls button { all: unset; cursor: pointer; padding: 8px 12px; border-radius: 999px; }
+.controls button:hover, .controls button:focus-visible { background: rgba(247, 245, 240, 0.15); }
+.notes-panel { position: fixed; left: 0; right: 0; bottom: 0; max-height: 38vh; overflow: auto; padding: 20px 28px 64px; background: rgba(11, 17, 29, 0.95); color: #E6EAF2; font: 18px/1.5 var(--sans); display: none; z-index: 9; }
+.notes-panel.open { display: block; }
+
+/* Impressão / PDF: um slide por página */
+@page { size: 1920px 1080px; margin: 0; }
+@media print {
+  html, body { height: auto; overflow: visible; background: none; }
+  .stage { position: static; transform: none; box-shadow: none; width: 1920px; height: auto; overflow: visible; }
+  section { position: relative; display: flex !important; width: 1920px; height: 1080px; break-after: page; page-break-after: always; }
+  section .rise { animation: none !important; }
+  .controls, .notes-panel { display: none !important; }
+}
+</style>
+</head>
+<body>
+<main class="stage" id="stage" aria-live="polite">
+
+<!-- 1. Capa -->
+<section class="dark capa" aria-label="Slide 1: Capa">
+<svg class="capa-graph rise" style="--i:3" viewBox="0 0 600 600" role="img" aria-label="Ilustração de um grafo: um nó central ligado a sete outros nós">
+<g stroke="#34415C" stroke-width="3">
+<line x1="300" y1="300" x2="120" y2="140"/><line x1="300" y1="300" x2="300" y2="60"/><line x1="300" y1="300" x2="480" y2="130"/>
+<line x1="300" y1="300" x2="545" y2="330"/><line x1="300" y1="300" x2="440" y2="515"/><line x1="300" y1="300" x2="180" y2="500"/>
+<line x1="300" y1="300" x2="70" y2="320"/><line x1="120" y1="140" x2="300" y2="60"/><line x1="300" y1="60" x2="480" y2="130"/>
+<line x1="480" y1="130" x2="545" y2="330"/><line x1="440" y1="515" x2="180" y2="500"/><line x1="70" y1="320" x2="120" y2="140"/>
+</g>
+<g stroke="#E58A4E" stroke-width="3" stroke-dasharray="8 10"><line x1="545" y1="330" x2="440" y2="515"/><line x1="180" y1="500" x2="70" y2="320"/></g>
+<circle cx="300" cy="300" r="72" fill="none" stroke="#E58A4E" stroke-opacity="0.35" stroke-width="3"/>
+<circle cx="300" cy="300" r="40" fill="#E58A4E"/>
+<circle cx="120" cy="140" r="16" fill="#F7F5F0"/><circle cx="300" cy="60" r="16" fill="#F7F5F0"/><circle cx="480" cy="130" r="16" fill="#F7F5F0"/>
+<circle cx="545" cy="330" r="12" fill="#E58A4E"/><circle cx="440" cy="515" r="16" fill="#F7F5F0"/><circle cx="180" cy="500" r="12" fill="#E58A4E"/>
+<circle cx="70" cy="320" r="16" fill="#F7F5F0"/>
+</svg>
+<div class="capa-body">
+<p class="eyebrow rise">BLIS II · Building the Brazilian Ontology for Law</p>
+<h1 class="capa-title rise" style="--i:1">LexGraph</h1>
+<p class="capa-claim rise" style="--i:2">Inteligência jurídica que mostra de onde vem cada resposta.</p>
+<p class="capa-sub muted rise" style="--i:3">Contratos, políticas, decisões, leis e processos ligados num só grafo, com IA governada.</p>
+</div>
+<aside class="notes">Abertura em 15 segundos. O LexGraph é uma bancada de trabalho para o jurídico de empresas: junta contratos, políticas internas, decisões, legislação e processos judiciais num grafo de conhecimento. A promessa é simples: toda resposta vem com a fonte, e o sistema confere a IA antes de a resposta chegar ao advogado.</aside>
+</section>
+
+<!-- 2. Problema -->
+<section aria-label="Slide 2: O problema">
+<p class="eyebrow rise">O problema</p>
+<h2 class="rise" style="--i:1">Uma pergunta simples exige cinco fontes que não conversam</h2>
+<div class="problema-grid">
+<div class="pergunta rise" style="--i:2">
+<p class="pergunta-texto">“A multa de 20% no contrato da DataCloud é permitida?”</p>
+<p class="small muted">Para responder com segurança, alguém precisa juntar estas cinco fontes à mão, a cada pergunta. Um chat de IA genérico não vê nenhuma delas.</p>
+</div>
+<div class="fontes">
+<div class="fonte rise" style="--i:3"><p class="fonte-tag">Contrato</p><p>Multa de 20% na versão em revisão</p></div>
+<div class="fonte rise" style="--i:4"><p class="fonte-tag">Política</p><p>Teto de 10% na política v4, seção 4.2</p></div>
+<div class="fonte rise" style="--i:5"><p class="fonte-tag">Exceção</p><p>Autorização de 2024, com escopo próprio</p></div>
+<div class="fonte rise" style="--i:6"><p class="fonte-tag">Lei</p><p>Código Civil, arts. 412 e 413</p></div>
+<div class="fonte rise" style="--i:7"><p class="fonte-tag">Processo</p><p>Ação contra a DataCloud no mesmo ponto</p></div>
+</div>
+</div>
+<aside class="notes">Este é o caso da demonstração. A pergunta parece simples, mas a resposta depende de cinco lugares diferentes: o contrato, a política interna vigente, uma exceção aprovada no passado, a lei e um processo judicial em curso com o mesmo fornecedor. Hoje essa costura é manual, em pastas, e-mails e PDFs do tribunal. E a IA genérica responde sem nenhum desse contexto.</aside>
+</section>
+
+<!-- 3. Riscos -->
+<section class="dark" aria-label="Slide 3: Riscos">
+<p class="eyebrow rise">O que dá errado hoje</p>
+<h2 class="rise" style="--i:1">Três riscos que o jurídico corre sem perceber</h2>
+<div class="cards3">
+<div class="risk rise" style="--i:2">
+<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+<h3>IA que inventa com confiança</h3>
+<p class="risk-text">Chats genéricos citam lei revogada, artigo que não existe e súmula que nunca foi editada. O erro chega à peça assinada.</p>
+</div>
+<div class="risk rise" style="--i:3">
+<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+<h3>Dado sensível sem rastro</h3>
+<p class="risk-text">Peças com CPF e a estratégia do cliente vão para provedores externos, sem registro de quem enviou o quê, nem para onde.</p>
+</div>
+<div class="risk rise" style="--i:4">
+<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+<h3>Prazo contado à mão</h3>
+<p class="risk-text">Dias úteis, feriados do tribunal e recesso de fim de ano contados em planilha. Um dia errado é prazo perdido.</p>
+</div>
+</div>
+<p class="fecho rise" style="--i:5"><span class="hl">E mais:</span> quem autorizou cada exceção, e com que escopo, fica perdido em e-mails.</p>
+<aside class="notes">Três riscos concretos. Primeiro, a alucinação jurídica: o modelo cita norma revogada ou inexistente com tom de certeza. Segundo, privacidade: peças processuais têm dados pessoais e estratégia, e ninguém registra o que saiu para qual provedor. Terceiro, prazos: a contagem em dias úteis com feriados locais e recesso ainda é feita à mão. E a memória das decisões, quem aprovou o quê, mora na caixa de e-mail.</aside>
+</section>
+
+<!-- 4. Solução -->
+<section class="accent" aria-label="Slide 4: A solução">
+<p class="eyebrow rise">A solução</p>
+<h2 class="rise" style="--i:1">O LexGraph junta as cinco fontes num grafo e responde citando cada uma</h2>
+<div class="flow">
+<div class="step rise" style="--i:2"><p class="step-num">01</p><h3>Ingere</h3><p class="step-text">Contratos, políticas, e-mails e peças processuais, com os campos confirmados por uma pessoa.</p></div>
+<svg class="arrow" viewBox="0 0 48 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h40"/><path d="m32 4 10 8-10 8"/></svg>
+<div class="step rise" style="--i:3"><p class="step-num">02</p><h3>Conecta</h3><p class="step-text">Grafo de conhecimento ligado a 1,2 milhão de normas, com vigência e revogações.</p></div>
+<svg class="arrow" viewBox="0 0 48 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h40"/><path d="m32 4 10 8-10 8"/></svg>
+<div class="step rise" style="--i:4"><p class="step-num">03</p><h3>Confere</h3><p class="step-text">Regras determinísticas, citações checadas no acervo e prazos contados pelo CPC.</p></div>
+<svg class="arrow" viewBox="0 0 48 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h40"/><path d="m32 4 10 8-10 8"/></svg>
+<div class="step rise" style="--i:5"><p class="step-num">04</p><h3>Responde</h3><p class="step-text">Resposta com a fonte de cada frase, alerta ou tarefa, e o registro de tudo.</p></div>
+</div>
+<p class="fecho rise" style="--i:6">Sem provedor de IA aprovado, nenhum dado sai da máquina.</p>
+<aside class="notes">A solução em uma frase: o LexGraph conecta as fontes num grafo e responde citando cada uma. São quatro passos. Ingere os documentos, com confirmação humana dos campos extraídos. Conecta tudo num grafo ligado a um acervo de 1,2 milhão de normas. Confere com regras determinísticas, verificação de citações e cálculo de prazos. E responde com a fonte, ou gera um alerta ou uma tarefa. A governança vem de fábrica: sem aprovação explícita de um provedor, nada sai da máquina.</aside>
+</section>
+
+<!-- 5. Contratos -->
+<section aria-label="Slide 5: Revisão de contratos">
+<p class="eyebrow rise">Produto · Revisão de contratos</p>
+<h2 class="rise" style="--i:1">Regra, exceção e aprovação lado a lado</h2>
+<div class="split">
+<div class="feats">
+<div class="feat rise" style="--i:2"><h3>Analisa contra a política vigente</h3><p class="feat-text">Violações, pendências e conformidades, cada uma com o trecho do contrato e a regra aplicada.</p></div>
+<div class="feat rise" style="--i:3"><h3>Exceção com escopo e alçada</h3><p class="feat-text">A diretoria autoriza até 12% só para este contrato. A cláusula de 20% continua em violação.</p></div>
+<div class="feat rise" style="--i:4"><h3>Aprovações por área</h3><p class="feat-text">Financeiro, Privacidade e Segurança aprovam a versão exata, que fica registrada no histórico.</p></div>
+<div class="feat rise" style="--i:5"><h3>Impacto antes de publicar</h3><p class="feat-text">Simule o novo teto de 8% e veja quais contratos em revisão mudam antes da publicação.</p></div>
+</div>
+<div class="mock rise" style="--i:3">
+<p class="mock-head">Verificação · Multa contratual</p>
+<div class="mock-rows">
+<div class="mock-row"><p class="mock-label">Cláusula</p><div class="mock-right"><p class="mock-value">20%</p><p class="badge">Violação</p></div></div>
+<div class="mock-row"><p class="mock-label">Política v4 · 4.2</p><p class="mock-value">teto de 10%</p></div>
+<div class="mock-row"><p class="mock-label">Exceção</p><p class="mock-value">até 12%, só aqui</p></div>
+<div class="mock-row"><p class="mock-label">Código Civil</p><p class="mock-value">arts. 412 e 413</p></div>
+<div class="mock-row"><p class="mock-label">Processo</p><p class="mock-value">Nexora × DataCloud</p></div>
+</div>
+<p class="mock-note">Cada linha abre a fonte: o trecho do contrato, a seção da política, a autorização e a peça do processo.</p>
+</div>
+</div>
+<aside class="notes">Primeiro produto: revisão de contratos. O contrato é comparado à política vigente e cada achado traz o trecho e a regra. Exceções têm escopo e alçada: a diretoria autoriza até 12% só para a DataCloud, e o sistema continua marcando os 20% como violação. As áreas aprovam a versão exata do contrato. E, antes de publicar uma política nova, dá para simular o impacto: com teto de 8%, o sistema mostra quais contratos em revisão mudam. À direita, a verificação de multa como ela aparece na tela, com as cinco fontes do slide 2 lado a lado.</aside>
+</section>
+
+<!-- 6. Sala do processo -->
+<section aria-label="Slide 6: Sala do processo">
+<p class="eyebrow rise">Produto · Sala do processo</p>
+<h2 class="rise" style="--i:1">Cada processo vira uma sala de trabalho</h2>
+<div class="tiles">
+<div class="tile rise" style="--i:2"><div class="tile-head"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg><h3>Todas as peças, em ordem</h3></div><p class="tile-text">Inicial, contestação, réplica, decisões e laudos, cada um com tipo, polo e data de protocolo.</p></div>
+<div class="tile rise" style="--i:3"><div class="tile-head"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v7"/><path d="M12 7v4"/><path d="M16 7v9"/></svg><h3>Quadro de teses</h3></div><p class="tile-text">A favor, contra, sem resposta e em disputa. Fato não impugnado é sinalizado (CPC, art. 341).</p></div>
+<div class="tile rise" style="--i:4"><div class="tile-head"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path d="m9 12 2 2 4-4"/></svg><h3>Citações conferidas</h3></div><p class="tile-text">Lei revogada, artigo inexistente e súmula fora do acervo viram alerta, com o dispositivo vigente.</p></div>
+<div class="tile rise" style="--i:5"><div class="tile-head"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg><h3>Prazos calculados</h3></div><p class="tile-text">Dias úteis, feriados e recesso (CPC, arts. 219, 220 e 224), com aviso cinco dias úteis antes.</p></div>
+<div class="tile rise" style="--i:6"><div class="tile-head"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg><h3>Monitor do DataJud</h3></div><p class="tile-text">Movimentações novas do CNJ viram alerta, e intimações viram proposta de prazo.</p></div>
+<div class="tile rise" style="--i:7"><div class="tile-head"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><h3>Análises e chat</h3></div><p class="tile-text">Resumo, pontos críticos, resposta às teses e preparo de audiência, sempre citando a peça.</p></div>
+</div>
+<aside class="notes">Segundo produto: a sala do processo. Um processo tem várias peças, e a sala reúne todas na ordem dos autos. A partir delas o sistema monta o quadro de teses do ponto de vista do cliente: o que está a favor, contra, sem resposta e em disputa. Toda citação de lei e súmula é conferida no acervo. Os prazos seguem a contagem do CPC, com feriados e recesso, e o DataJud do CNJ alimenta as movimentações. Por cima de tudo, análises e um chat que sempre citam a peça de origem. É um assistente para o advogado durante todo o processo.</aside>
+</section>
+
+<!-- 7. Confiança -->
+<section class="dark" aria-label="Slide 7: Por que confiar">
+<p class="eyebrow rise">Por que confiar</p>
+<h2 class="rise" style="--i:1">A IA mostra a fonte, e o sistema confere a IA</h2>
+<table class="compare rise" style="--i:2">
+<thead><tr><th style="width:34%">O que importa</th><th style="width:26%">Chat de IA genérico</th><th class="lex" style="width:40%">LexGraph</th></tr></thead>
+<tbody>
+<tr><td>Cada afirmação ligada à fonte</td><td class="gen">Não garante</td><td>Só cita fonte recuperada; frase sem apoio é apontada</td></tr>
+<tr><td>Lei revogada e artigo inexistente</td><td class="gen">Passam despercebidos</td><td>Conferidos em 1,2 milhão de normas</td></tr>
+<tr><td>Dados pessoais</td><td class="gen">Saem como estão</td><td>CPF, e-mail, telefone e nomes mascarados antes do envio</td></tr>
+<tr><td>Envio a provedores</td><td class="gen">Sem rastro</td><td>Só provedor aprovado; cada envio registrado com hash</td></tr>
+<tr><td>Segredo de justiça</td><td class="gen">Mesmo provedor de sempre</td><td>Só o modelo local recebe o conteúdo</td></tr>
+<tr><td>Regras da empresa</td><td class="gen">Interpretação do modelo</td><td>Motor de regras determinístico, com política versionada</td></tr>
+</tbody>
+</table>
+<aside class="notes">Este é o diferencial. Não competimos com o modelo de IA: usamos o modelo e conferimos o que ele diz. A resposta só pode citar fontes que o sistema recuperou, e frases sem apoio são apontadas. Toda citação de lei passa pelo acervo. Dados pessoais são mascarados antes de sair, cada envio fica registrado com provedor e hash, e processos em segredo de justiça só vão para um modelo local. As regras da empresa são código, não interpretação do modelo.</aside>
+</section>
+
+<!-- 8. Estado atual -->
+<section aria-label="Slide 8: Estado atual">
+<p class="eyebrow rise">Estado atual</p>
+<h2 class="rise" style="--i:1">Já funciona, de ponta a ponta</h2>
+<div class="stats">
+<div class="stat rise" style="--i:2"><p class="stat-num">1,2 mi</p><p class="stat-label">normas consultáveis offline: federais, estaduais, municipais, de reguladores e súmulas, com vigência e revogações</p></div>
+<div class="stat rise" style="--i:3"><p class="stat-num">130+</p><p class="stat-label">testes automatizados, com integração contínua, imagem Docker e API documentada</p></div>
+<div class="stat rise" style="--i:4"><p class="stat-num">6</p><p class="stat-label">perfis com permissões próprias, sessão assinada e trilha de auditoria de cada ação</p></div>
+</div>
+<div class="proof rise" style="--i:5">
+<p class="proof-head">No roteiro de demonstração</p>
+<p>A contestação de exemplo cita o Código Civil de 1916, o CPC/73, o art. 72 da LGPD e a Súmula 999 do STJ. O LexGraph aponta as quatro: duas leis revogadas, um artigo que não existe e uma súmula fora do acervo.</p>
+</div>
+<aside class="notes">Isto não é protótipo de slide: o sistema roda hoje. O acervo tem 1.218.989 normas, consultáveis sem internet. São mais de 130 testes automatizados, CI, Docker e API documentada. Há seis perfis com permissões e auditoria. Na demonstração, a contestação de exemplo traz quatro erros de citação plantados, e o LexGraph encontra os quatro, indicando o dispositivo vigente quando ele é conhecido.</aside>
+</section>
+
+<!-- 9. Negócio -->
+<section aria-label="Slide 9: Negócio">
+<p class="eyebrow rise">Negócio</p>
+<h2 class="rise" style="--i:1">Para quem vendemos e como crescemos</h2>
+<div class="biz-cols">
+<div class="biz rise" style="--i:2">
+<div class="tile-head"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><h3>Para quem</h3></div>
+<ul class="biz-list">
+<li>Departamentos jurídicos de empresas médias e grandes, com muitos contratos de fornecedores e contencioso ativo.</li>
+<li>Escritórios que atendem esses departamentos.</li>
+<li>Áreas que aprovam junto: Financeiro, Privacidade, Segurança e Compras.</li>
+</ul>
+</div>
+<div class="biz rise" style="--i:3">
+<div class="tile-head"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg><h3>Como vendemos</h3></div>
+<ul class="biz-list">
+<li>Assinatura por usuário: <span class="ph">[R$ __ por usuário/mês]</span>.</li>
+<li>Instalação em nuvem privada ou na infraestrutura do cliente, com modelo de IA local para quem não pode tirar dado de casa.</li>
+<li>Implantação paga: carga de políticas, contratos e processos.</li>
+</ul>
+</div>
+<div class="biz rise" style="--i:4">
+<div class="tile-head"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg><h3>Próximos passos</h3></div>
+<ul class="biz-list">
+<li>Login corporativo (SSO) e banco multicliente.</li>
+<li>OCR para PDF digitalizado.</li>
+<li>Busca semântica somada à busca por termos.</li>
+<li>Assinatura eletrônica e suplemento para Word.</li>
+</ul>
+</div>
+</div>
+<aside class="notes">O comprador é o departamento jurídico de empresas médias e grandes, que tem volume de contratos com fornecedores e processos em andamento. O produto também envolve as áreas que aprovam contratos, o que amplia o número de usuários. Venda por assinatura por usuário, com a opção de rodar na infraestrutura do cliente e com modelo local, que é o que destrava empresas com dados sensíveis. Próximos passos técnicos: login corporativo, OCR, banco multicliente, busca semântica, assinatura eletrônica e suplemento para Word. Preencher o preço antes de apresentar.</aside>
+</section>
+
+<!-- 10. Fechamento -->
+<section class="dark" aria-label="Slide 10: Fechamento">
+<p class="eyebrow rise">LexGraph</p>
+<h2 class="rise" style="--i:1">Menos tempo juntando contexto. Mais tempo decidindo com a fonte na mão.</h2>
+<div class="spacer"></div>
+<div class="ask-row">
+<div class="ask rise" style="--i:2"><p class="ask-label">O que buscamos</p><p>[Piloto com 2 ou 3 departamentos jurídicos · investimento de R$ __]</p></div>
+<div class="ask rise" style="--i:3"><p class="ask-label">Contato</p><p>[Nome] · [e-mail] · [telefone]</p></div>
+</div>
+<aside class="notes">Fechamento. O jurídico gasta tempo juntando contexto e corre risco quando usa IA sem controle. O LexGraph devolve esse tempo e põe a fonte ao lado de cada decisão. O pedido: preencher antes de apresentar, por exemplo um piloto com dois ou três departamentos jurídicos ou o valor de investimento. Depois, abrir para perguntas e, se houver tempo, mostrar a demonstração ao vivo.</aside>
+</section>
+
+</main>
+
+<nav class="controls" aria-label="Navegação dos slides">
+<button type="button" id="prev" aria-label="Slide anterior">←</button>
+<span id="counter">1 / 10</span>
+<button type="button" id="next" aria-label="Próximo slide">→</button>
+<button type="button" id="notes" aria-label="Mostrar ou ocultar notas">Notas (N)</button>
+<button type="button" id="full" aria-label="Tela cheia">Tela cheia (F)</button>
+</nav>
+<div class="notes-panel" id="notes-panel" aria-live="polite"></div>
+
+<script>
+(function () {
+  var stage = document.getElementById('stage');
+  var slides = Array.prototype.slice.call(stage.querySelectorAll('section'));
+  var counter = document.getElementById('counter');
+  var panel = document.getElementById('notes-panel');
+  var current = 0;
+
+  slides.forEach(function (slide, i) {
+    var n = document.createElement('p');
+    n.className = 'page-num';
+    n.setAttribute('aria-hidden', 'true');
+    n.textContent = String(i + 1).padStart(2, '0') + ' / ' + String(slides.length).padStart(2, '0');
+    slide.appendChild(n);
+  });
+
+  function fit() {
+    var scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+    stage.style.setProperty('--scale', scale);
+  }
+
+  function show(i) {
+    current = Math.max(0, Math.min(slides.length - 1, i));
+    slides.forEach(function (slide, k) { slide.classList.toggle('active', k === current); });
+    counter.textContent = (current + 1) + ' / ' + slides.length;
+    var notes = slides[current].querySelector('aside.notes');
+    panel.textContent = notes ? notes.textContent : '';
+    if (location.hash !== '#' + (current + 1)) history.replaceState(null, '', '#' + (current + 1));
+  }
+
+  function fromHash() {
+    var n = parseInt(location.hash.slice(1), 10);
+    return isNaN(n) ? 0 : n - 1;
+  }
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); show(current + 1); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); show(current - 1); }
+    else if (e.key === 'Home') show(0);
+    else if (e.key === 'End') show(slides.length - 1);
+    else if (e.key === 'n' || e.key === 'N') panel.classList.toggle('open');
+    else if (e.key === 'f' || e.key === 'F') toggleFull();
+  });
+  stage.addEventListener('click', function (e) {
+    var rect = stage.getBoundingClientRect();
+    show(e.clientX - rect.left < rect.width / 3 ? current - 1 : current + 1);
+  });
+  document.getElementById('prev').addEventListener('click', function () { show(current - 1); });
+  document.getElementById('next').addEventListener('click', function () { show(current + 1); });
+  document.getElementById('notes').addEventListener('click', function () { panel.classList.toggle('open'); });
+  document.getElementById('full').addEventListener('click', toggleFull);
+  function toggleFull() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen();
+  }
+
+  window.addEventListener('resize', fit);
+  window.addEventListener('hashchange', function () { show(fromHash()); });
+  fit();
+  show(fromHash());
+})();
+</script>
+</body>
+</html>

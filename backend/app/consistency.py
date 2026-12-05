@@ -12,7 +12,7 @@ from datetime import date as calendar_date
 from . import governance, jev
 from .generation import chat
 from .legal import references
-from .processes import AUTHOR, LONG_DATE, MONTHS, NUMERIC_DATE, money
+from .processes import LONG_DATE, MONTHS, NUMERIC_DATE, money
 from .store import normalize
 
 VERDICTS = ("compatível", "contraditório", "sem evidência")
@@ -133,7 +133,7 @@ def internal_checks(record, text):
     if parties and all(cnpj_ok(p["cnpj"]) for p in parties) and all(len(v) == 1 for v in by_cnpj.values()):
         add("Partes e CNPJs", "ok", "CNPJs das partes", "Dígitos verificadores válidos e distintos entre as partes.")
 
-    requests = record.get("requests") or []
+    requests = [item["text"] for item in record.get("requests") or []]
     bare = [r for r in requests if not CITES.search(r)]
     if requests and bare:
         add("Pedidos sem fundamentação", "atencao", f"{len(bare)} de {len(requests)} pedidos sem fundamento citado",
@@ -192,27 +192,28 @@ def valid_argument(item, side, sections):
     return {"lado": side, "argumento": argument, "premissas": premises, "secao": section, "artigos": articles}
 
 
-def presenter(record):
-    side = AUTHOR.get(record.get("piece"))
+def presenter(record, document):
+    """Quem apresentou a peça analisada: o polo registrado nela e as partes desse polo."""
+    side = (document.get("metadata") or {}).get("side")
     names = [p["name"] for p in record.get("parties", []) if p.get("side") == side]
     return f"{side}: {' e '.join(names)}" if side and names else "não identificado"
 
 
-def extract(text, sections, record, names=(), log=None):
+def extract(text, sections, record, names=(), log=None, only=None, who="não identificado"):
     """Argumentos e premissas da peça (camada 1), uma chamada por lado. Cada lado tem até duas tentativas:
     a segunda só ocorre se a primeira não trouxe JSON ou nenhum argumento utilizável. None se o lado não
     devolver JSON nas duas tentativas."""
     initial = [name for name in sections if re.search(r"inicial|s[íi]ntese", name, re.I)]
     found = []
     for side, prompt in EXTRACT_PROMPTS.items():
-        payload = {"quem_apresentou": presenter(record), "secoes": list(sections),
+        payload = {"quem_apresentou": who, "secoes": list(sections),
                    "seções_da_inicial": initial, "peca": text[:12000]}
         message = [{"role": "system", "content": prompt},
                    {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]
         side_found, parsed = [], False
         for _ in range(2):
             items = parse_list(chat(message, max_tokens=1500, timeout=60, purpose="consistência · argumentos",
-                                    names=names, log=log))
+                                    names=names, log=log, only=only))
             if items is None:
                 continue
             parsed = True
@@ -243,10 +244,11 @@ def citations_in(text):
 
 
 def sources(s, record):
-    """Fontes documentais para a camada 2: documentos do acervo (não a própria peça nem outros processos)."""
+    """Fontes documentais para a camada 2: documentos do acervo (não as peças da própria sala nem outros processos)."""
     found = []
+    room = set(record.get("documents", []))
     for doc in s.all("documents"):
-        if doc["id"] == record["document"] or (doc.get("metadata") or {}).get("classification") == "processo":
+        if doc["id"] in room or (doc.get("metadata") or {}).get("classification") == "processo":
             continue
         found.append({"id": doc["id"], "title": doc["title"], "status": doc.get("status", ""),
                       "content": doc["content"][:4000]})
@@ -283,9 +285,12 @@ def questions(arguments, found):
     return spec
 
 
-def verify(arguments, found, names=(), log=None):
+def verify(arguments, found, names=(), log=None, secret=False):
     """Premissas contra as fontes pelo Jev (camada 2). Preenche resultado, probabilidade, confiança e fonte.
-    Só envia se o Jev estiver ligado, o provedor TypeSafe aprovado e a chave configurada; o texto sai mascarado."""
+    Só envia se o Jev estiver ligado, o provedor TypeSafe aprovado e a chave configurada; o texto sai mascarado.
+    Em sala com segredo de justiça, nunca envia."""
+    if secret:
+        return {"status": "bloqueada", "motivo": "Segredo de justiça: envio ao Jev bloqueado."}
     if not jev.enabled():
         return {"status": "desativada", "motivo": "Verificação pelo Jev desativada. Defina LEXGRAPH_JEV=1 quando a "
                                                   "política de dados estiver aprovada."}
@@ -355,25 +360,26 @@ def law_status(argument, record):
             for label in item["articles"] or [None]:
                 article = next((a for a in node["articles"] if a["label"] == label), None)
                 if label is None:
-                    hits.append({"norma": node["short"], "artigo": None, "status": node["status"]})
+                    hits.append({"id": node["id"], "norma": node["short"], "artigo": None, "status": node["status"]})
                 elif article is None:
-                    hits.append({"norma": node["short"], "artigo": label, "status": "não conferido no acervo"})
+                    hits.append({"id": node["id"], "norma": node["short"], "artigo": label, "status": "não conferido no acervo"})
                 else:
                     status = ARTICLE_STATES.get(article.get("state"), node["status"])
-                    hits.append({"norma": node["short"], "artigo": label, "status": status})
+                    hits.append({"id": node["id"], "norma": node["short"], "artigo": label, "status": status})
         for item in found_precedents:
             node = precedents.get(item["id"])
-            hits.append({"norma": node["label"], "artigo": None, "status": node["status"]} if node
+            hits.append({"id": node["id"], "norma": node["label"], "artigo": None, "status": node["status"]} if node
                         else {"norma": item["text"], "artigo": None, "status": "precedente não localizado no acervo"})
         result.extend(hits or [{"norma": citation, "artigo": None, "status": "não reconhecida como norma"}])
     # Uma mesma norma citada de duas formas (ex.: "Art. 72 da LGPD" e "LGPD, Art. 72") aparece uma vez.
     return list({(h["norma"], h["artigo"], h["status"]): h for h in result}.values())
 
 
-def run(record, document, found, names=(), log=None):
-    """Pipeline completo. Falhas de uma camada não impedem as outras."""
+def run(record, document, found, names=(), log=None, only=None):
+    """Pipeline completo. Falhas de uma camada não impedem as outras. Sala em segredo: IA só com `only` e sem Jev."""
     checks = internal_checks(record, document["content"])
-    arguments = extract(document["content"], document["sections"], record, names, log)
+    arguments = extract(document["content"], document["sections"], record, names, log, only=only,
+                        who=presenter(record, document))
     if arguments is None:
         layer1 = {"status": "indisponível", "fornecedor": "NeuraLake", "argumentos": 0,
                   "motivo": "A resposta não trouxe uma lista JSON utilizável. Tente novamente."}
@@ -382,7 +388,8 @@ def run(record, document, found, names=(), log=None):
     for arg in arguments:
         arg["premissas"] = [{"texto": p, "resultado": "não verificado", "probabilidade": None, "confianca": None,
                              "fonte": None, "revisar": True} for p in arg["premissas"]]
-    layer2 = verify(arguments, found, names, log) if arguments else {"status": "não executada", "motivo": "Sem argumentos."}
+    layer2 = (verify(arguments, found, names, log, secret=bool(record.get("secret"))) if arguments
+              else {"status": "não executada", "motivo": "Sem argumentos."})
     for arg in arguments:
         arg["leis"] = law_status(arg, record)
     missing = [side for side in EXTRACT_PROMPTS if not any(a["lado"] == side for a in arguments)]

@@ -11,14 +11,14 @@ from pathlib import PureWindowsPath
 from typing import Any, Literal
 from uuid import uuid4
 
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
 from . import auth, contracts as contractlib, datajud, exports, extraction, governance, jobs as jobslib, llm, notify
-from . import prazos, consistency, permissions
+from . import arguments as argslib, notes as notelib, prazos, consistency, permissions, tasks as tasklib
 from . import processes as cases
 from .config import ROOT, setting
 from .corpus import PREFIX, Corpus
@@ -33,6 +33,18 @@ from .extraction import PATTERNS, sentence_at
 logger = logging.getLogger("lexgraph")
 APPROVERS = {"finance": "andre", "privacy": "beatriz", "security": "camila"}
 APPROVAL_LABELS = {"finance": "Financeiro", "privacy": "Privacidade", "security": "Segurança"}
+SECRET_AI = ("Processo em segredo de justiça: configure e aprove o modelo local (LEXGRAPH_LOCAL_LLM_URL) "
+             "para usar IA nesta sala.")
+
+
+def blank(value):
+    """Campo de formulário vazio conta como ausente."""
+    return (value.strip() or None) if isinstance(value, str) else value
+
+
+def ai_only(record):
+    """Sala em segredo de justiça só usa o modelo local."""
+    return {"local"} if record and record.get("secret") else None
 
 
 def create_app(db=engine, corpus=None):
@@ -50,11 +62,13 @@ def create_app(db=engine, corpus=None):
         metadata.create_all(db)
         with db.begin() as conn:
             create_indexes(conn)
+        jobs.recover()
         with session(True) as s:
             if not s.get("simulation_state", "state"):
                 seed(s)
             elif s.corpus:
                 link_basis(s)  # bancos criados antes da base legal das regras
+            cases.migrate(s)  # registros de peça única viram sala (idempotente)
         if corpus.available:
             threading.Thread(target=warm, args=(corpus,), daemon=True).start()
         yield
@@ -62,6 +76,16 @@ def create_app(db=engine, corpus=None):
 
     app = FastAPI(title="LexGraph", version="1.1.0", lifespan=lifespan, docs_url=None, redoc_url=None)
     jobs = jobslib.Jobs(session)
+
+    @app.exception_handler(cases.UploadError)
+    async def upload_refused(_request, error):
+        """Recusas das regras de processo (CNJ, peça repetida, data, polo) viram 4xx com o motivo."""
+        return JSONResponse({"detail": error.message}, status_code=error.status)
+
+    @app.exception_handler(tasklib.TaskError)
+    async def task_refused(_request, error):
+        """Recusas das regras de tarefa e prazo (data, unidade, situação) viram 4xx com o motivo."""
+        return JSONResponse({"detail": error.message}, status_code=error.status)
 
     @app.middleware("http")
     async def access_log(request: Request, call_next):
@@ -140,14 +164,19 @@ def create_app(db=engine, corpus=None):
                 if isinstance(result, dict) and result.get("telemetry"):
                     governance.record(s, actor, result["telemetry"])
 
-    def ai_ready():
+    def ai_ready(record=None):
+        """Recusa a chamada de IA sem provedor permitido aprovado e configurado. Sala em segredo: só o modelo local."""
+        if record and record.get("secret"):
+            if not llm.available({"local"}):
+                raise HTTPException(503, SECRET_AI)
+            return
         if not llm.available():
             raise HTTPException(503, "Configure NEURALAKE_API_KEY e aprove o provedor em "
                                      "LEXGRAPH_APPROVED_PROVIDERS para gerar respostas com IA.")
 
     def process_names(s):
         """Nomes de pessoas físicas das partes de todos os processos: saem mascarados em qualquer envio."""
-        return [name for p in s.all("processes") for name in governance.personal_names(p.get("parties"))]
+        return [name for p in s.all("processes") for name in cases.mask_names(p)]
 
     # ---------------------------------------------------------------- sessão e simulação
 
@@ -237,9 +266,12 @@ def create_app(db=engine, corpus=None):
             return [{**item, "count": sum(d["source"] == item["id"] for d in documents)} for item in s.all("sources")]
 
     @app.get("/api/documents", tags=["Conhecimento"])
-    def documents(q: str = "", source: str = "", status: str = "", type: str = ""):
+    def documents(actor: auth.Actor, q: str = "", source: str = "", status: str = "", type: str = ""):
         with session() as s:
+            hidden = {p["id"] for p in s.all("processes") if not cases.can_see(p, actor)}
             rows = [d for d, _ in search(s, q)] if q.strip() else s.all("documents")
+            # Peças de sala que o ator não vê não aparecem na listagem.
+            rows = [d for d in rows if (d.get("metadata") or {}).get("process") not in hidden]
             links = [e for e in s.all("relationships") if e["type"] == "DOCUMENT_MENTIONS"]
             return [{**d, "entities": [e["target"] for e in links if e["source"] == d["id"]]}
                     for d in rows if all(not value or d[key] == value
@@ -287,7 +319,7 @@ def create_app(db=engine, corpus=None):
                                             "linked_entities": len(links), "indexed": True, "audited": True}}
 
     @app.get("/api/documents/{id}", tags=["Conhecimento"])
-    def document(id: str):
+    def document(id: str, actor: auth.Actor):
         if id.startswith(PREFIX):
             item = corpus.document(id)
             if not item:
@@ -297,6 +329,9 @@ def create_app(db=engine, corpus=None):
             return item
         with session() as s:
             item = get(s, "documents", id)
+            process = (item.get("metadata") or {}).get("process")
+            if process and not cases.can_see(s.get("processes", process) or {}, actor):
+                raise HTTPException(404, "Documento não encontrado.")
             return {**item, "relationships": [e for e in s.all("relationships") if e["document"] == id],
                     "history": [a for a in s.all("audit_events") if a["entity"] == id]}
 
@@ -309,14 +344,16 @@ def create_app(db=engine, corpus=None):
             process = (doc.get("metadata") or {}).get("process")
             if not (id.startswith("UP-") or process):
                 raise HTTPException(409, "Só documentos importados ou peças de processo podem ser removidos.")
+            if process:
+                # Peça de sala: sai só a peça; a sala continua, com os agregados recalculados.
+                room(s, process, actor, write=True)
+                record = cases.remove_document(s, process, id, actor)
+                argslib.drop_document(s, record, id)
+                return {"id": id, "removed": True, "process": process}
             if s.referenced(id):
                 raise HTTPException(409, "Documento citado em decisão, exceção, aprovação ou versão contratual. Não pode ser removido.")
-            record = s.get("processes", process) if process else None
-            if record:
-                cases.detach(s, record, actor)
-            else:
-                s.drop_document(id)
-                s.audit("Documento removido", id, actor, doc["title"])
+            s.drop_document(id)
+            s.audit("Documento removido", id, actor, doc["title"])
             return {"id": id, "removed": True}
 
     # ---------------------------------------------------------------- contratos
@@ -543,101 +580,561 @@ def create_app(db=engine, corpus=None):
     # ---------------------------------------------------------------- processos
 
     def process_detail(s, record):
-        return {**record, "similar": cases.similar(s, record),
+        situated = cases.situation(s, record)
+        return {**record, "similar": cases.similar(s, record), "case_documents": cases.case_documents(s, record),
                 "contract_status": {id: (c := s.get("contracts", id)) and {"status": c["status"],
                                                                            "supplier": c["supplier"]}
-                                    for id in record["contracts"]}}
+                                    for id in record["contracts"]},
+                "today": today(), "situation": situated,
+                "readiness": cases.readiness(s, record, situated)}
+
+    def room(s, id, actor, write=False):
+        """Sala acessível ao ator. Quem não está na equipe e não tem `process:all` recebe 404, para não revelar
+        que a sala existe. Com `write`, exige também `process:write`."""
+        record = s.get("processes", id)
+        if not record or not cases.can_see(record, actor):
+            raise HTTPException(404, "Processo não encontrado.")
+        if write:
+            permissions.require(actor, "process:write")
+        return record
+
+    def pieces_or_409(record):
+        """Análise e consistência leem a peça principal: sala sem peça não tem o que analisar."""
+        if not record.get("documents"):
+            raise HTTPException(409, "A sala ainda não tem peças. Anexe uma peça antes de analisar.")
+        return record
+
+    def members_view(members):
+        return [{"actor": m, "name": ROLES[m][0] if m in ROLES else m,
+                 "department": ROLES[m][1] if m in ROLES else ""} for m in members]
+
+    # ---------------------------------------------------------------- processos
 
     @app.get("/api/processes", tags=["Processos"])
-    def list_processes():
+    def list_processes(actor: auth.Actor):
+        """Salas que o ator vê, nesta ordem: as com tarefa vencida; depois, pelo próximo prazo (sem prazo, no fim);
+        depois, as mais recentes. Cada sala traz `next_due`, `overdue` e `due_soon` (prazo até o horizonte de aviso)."""
         with session() as s:
-            return [cases.summary(p) for p in sorted(s.all("processes"), key=lambda p: p["date"], reverse=True)]
+            rolls = tasklib.rollup(s.all("case_tasks"), today())
+            rows = []
+            for p in s.all("processes"):
+                if not cases.can_see(p, actor):
+                    continue
+                roll = rolls.get(p["id"], {"next_due": None, "overdue": 0})
+                due_soon = bool(roll["next_due"] and roll["next_due"] <= tasklib.horizon(p.get("court")))
+                rows.append({**cases.summary(p), **roll, "due_soon": due_soon})
+            rows.sort(key=lambda r: r.get("updated") or r.get("date") or "", reverse=True)
+            rows.sort(key=lambda r: (r["overdue"] == 0, r["next_due"] is None, r["next_due"] or ""))
+            return rows
+
+    @app.post("/api/processes/rooms", tags=["Processos"], status_code=201)
+    def create_room(data: RoomIn, actor: auth.Actor):
+        """Cria a sala com número CNJ (validado) ou sem número, com partes, ficha, equipe e prazo opcionais. Tudo numa
+        transação: se algo falhar, nada é gravado. Sem título, o título sai das partes declaradas."""
+        permissions.require(actor, "process:write")
+        if unknown := [m for m in (data.members or []) if m not in ROLES]:
+            raise HTTPException(422, f"Perfil desconhecido: {', '.join(unknown)}.")
+        with session(True) as s:
+            record = cases.create(s, actor, number=data.number, title=data.title, client_side=data.client_side,
+                                  client_party=data.client_party, secret=data.secret,
+                                  parties=None if data.parties is None else [p.model_dump() for p in data.parties],
+                                  profile=data.profile.model_dump(exclude_unset=True) if data.profile else None,
+                                  members=data.members)
+            if data.deadline:
+                deadline = data.deadline
+                tasklib.create(s, record, actor, title=deadline.title, kind="prazo", start=deadline.start,
+                               amount=deadline.amount, unit=deadline.unit, owner=owner_or_422(record, deadline.owner),
+                               origin={"type": "manual", "ref": None})
+            return process_detail(s, record)
+
+    @app.get("/api/processes/cnj", tags=["Processos"])
+    def check_cnj(actor: auth.Actor, number: str = Query(..., max_length=40)):
+        """Confere o número CNJ sem criar sala. `room` diz se já existe sala e, para quem não é da equipe, esconde o
+        ID e o título. `datajud` diz se a consulta ao DataJud está liberada."""
+        main, _ = cases.parse_cnj(number)
+        if not main:
+            raise HTTPException(422, "Número CNJ inválido: use o formato NNNNNNN-DD.AAAA.J.TR.OOOO.")
+        with session() as s:
+            found = cases.find_by_number(s, main["number"])
+            if found is None:
+                room_view = None
+            elif cases.can_see(found, actor):
+                room_view = {"id": found["id"], "title": found["title"], "visible": True}
+            else:
+                room_view = {"visible": False}
+        return {**main, "room": room_view, "datajud": datajud.blocked() is None}
+
+    @app.post("/api/processes/lookup", tags=["Processos"])
+    def lookup_datajud(data: LookupIn, actor: auth.Actor):
+        """Consulta o DataJud para preencher o pré-cadastro, sem criar sala. Mesmas recusas de `sync_datajud`:
+        503 bloqueado, 422 número inválido, 502 falha da API, 404 sem resultado."""
+        permissions.require(actor, "process:write")
+        reason = datajud.blocked()
+        if reason:
+            raise HTTPException(503, reason)
+        main = cases.cnj_or_422(data.number)
+        try:
+            body = datajud.fetch(main["number"], main["court"], datajud.api_key())
+        except datajud.DataJudError as error:
+            raise HTTPException(502, str(error)) from error
+        found = datajud.case_data(body)
+        with session(True) as s:
+            governance.record(s, actor, {"purpose": "pré-cadastro DataJud", "prompt_version": "datajud",
+                                         "sha256": governance.digest([main["number"]]), "bytes": len(main["number"]),
+                                         "documents": [], "masked": 0,
+                                         "attempts": [{"provider": "datajud", "status": "ok", "latency_ms": 0}],
+                                         "provider": "datajud", "model": "DataJud", "status": "ok", "latency_ms": 0})
+        if found is None:
+            raise HTTPException(404, "Processo não encontrado no DataJud.")
+        return found
 
     @app.post("/api/processes", tags=["Processos"])
-    async def attach_process(actor: auth.Actor, file: UploadFile = File(...)):
-        """Anexa uma peça processual (PDF com texto, TXT, Markdown ou JSON do DataJud)."""
+    async def attach_process(actor: auth.Actor, file: UploadFile = File(...), piece: str | None = Form(None),
+                             side: str | None = Form(None), filed: str | None = Form(None)):
+        """Anexa uma peça processual (PDF com texto, TXT, Markdown ou JSON do DataJud). Com sala de mesmo número
+        CNJ, a peça entra nela; sem sala, cria uma."""
         permissions.require(actor, "process:write")
         name = PureWindowsPath(file.filename or "").name
         payload = await file.read(cases.MAX_BYTES + 1)
         if len(payload) > cases.MAX_BYTES:
             raise HTTPException(413, "O limite é 15 MiB.")
-        try:
-            text, pages = cases.read(name, payload)
-        except cases.UploadError as error:
-            raise HTTPException(error.status, error.message) from error
+        text, pages = cases.read(name, payload)
         with session(True) as s:
-            record = cases.attach(s, name, text, PureWindowsPath(name).suffix.lower(), len(payload), pages, actor)
-            return process_detail(s, record)
+            record, doc, matched = cases.attach(s, name, text, PureWindowsPath(name).suffix.lower(), len(payload),
+                                                pages, actor, piece=blank(piece), side=blank(side), filed=blank(filed))
+            return {**process_detail(s, record), "added": doc["id"], "matched": matched}
 
     @app.post("/api/processes/sample", tags=["Processos"])
-    def attach_sample(actor: auth.Actor):
-        """Anexa a contestação sintética da demonstração (Nexora × DataCloud)."""
+    def attach_sample(actor: auth.Actor, completo: bool = Query(False)):
+        """Anexa a demonstração (Nexora × DataCloud). Sem `completo`, só a contestação. Com `completo=true`, a sala
+        com inicial, contestação, réplica e decisão saneadora, cada uma com polo e data de protocolo. Peça já
+        anexada não se repete."""
         permissions.require(actor, "process:write")
-        file = ROOT / "data/fixtures/processo-exemplo.md"
+        pieces = [("processo-exemplo.md", None, None, None)]
+        if completo:
+            pieces = [("processo-exemplo-inicial.md", "petição inicial", "Polo ativo", "2025-01-20"),
+                      ("processo-exemplo.md", "contestação", "Polo passivo", "2025-03-06"),
+                      ("processo-exemplo-replica.md", "réplica", "Polo ativo", "2025-04-02"),
+                      ("processo-exemplo-decisao.md", "decisão interlocutória", "Juízo", "2025-05-15")]
         with session(True) as s:
-            record = cases.attach(s, file.name, file.read_text(encoding="utf-8"), ".md", file.stat().st_size,
-                                  actor=actor, synthetic=True)
+            record = None
+            for name, piece, side, filed in pieces:
+                text = (ROOT / "data/fixtures" / name).read_text(encoding="utf-8")
+                _, digest = cases.digest_of(text)
+                existing = s.get("documents", f"DOC-PROC-{digest}")
+                if existing:
+                    record = s.get("processes", cases.meta(existing)["process"])
+                    continue
+                record, _, _ = cases.attach(s, name, text, ".md", len(text.encode()), actor=actor, synthetic=True,
+                                            piece=piece, side=side, filed=filed)
+            if completo and record:
+                # Ficha da demonstração: cliente Nexora (polo ativo), contrária DataCloud, contrato e responsável.
+                record = cases.save(s, record["id"], client={"side": "Polo ativo", "party": None})
+                record = cases.set_parties(s, record, [
+                    {"name": "Nexora Serviços Financeiros S.A.", "side": "Polo ativo", "role": "autora", "client": True},
+                    {"name": "DataCloud Tecnologia Ltda.", "side": "Polo passivo", "role": "ré"}], actor)
+                record = cases.save(s, record["id"], profile=cases.profile_merge(s, record, {
+                    "area": "empresarial", "phase": "saneamento", "risk": "possível",
+                    "owner": actor if actor in record.get("members", []) else None, "contracts": [MAIN],
+                    "objective": "Receber a cláusula penal e os prejuízos do incidente; avaliar proposta de acordo."}))
+                record = cases.refresh(s, record["id"], changed=False)
             return process_detail(s, record)
 
     @app.get("/api/processes/{id}", tags=["Processos"])
-    def process(id: str):
+    def process(id: str, actor: auth.Actor):
         with session() as s:
-            return process_detail(s, get(s, "processes", id))
+            return process_detail(s, room(s, id, actor))
+
+    @app.patch("/api/processes/{id}", tags=["Processos"])
+    def update_room(id: str, data: RoomPatch, actor: auth.Actor):
+        """Título, lado do cliente, parte do cliente, segredo de justiça e ficha (`profile`, mesclado campo a campo).
+        Título vazio volta ao automático, que sai das partes declaradas. Quem não é da equipe recebe 404."""
+        with session(True) as s:
+            record = room(s, id, actor, write=True)
+            changes = data.model_dump(exclude_unset=True)
+            profile_changes = changes.pop("profile", None)
+            declared = [dict(p) for p in record.get("declared_parties") or []]
+            if "title" in changes:
+                title = (changes["title"] or "").strip()[:160]
+                changes["title"] = title or cases.auto_title(record.get("number"), declared)
+                changes["title_auto"] = not title
+            if "client_side" in changes or "client_party" in changes:
+                client = dict(record.get("client") or {"side": None, "party": None})
+                if "client_side" in changes:
+                    side = cases.client_or_422(changes.pop("client_side"))
+                    if side and any(p.get("client") and p["side"] != side for p in declared):
+                        raise HTTPException(422, "A parte cliente está em outro polo. Troque a parte cliente antes "
+                                                 "de trocar o polo do cliente.")
+                    client["side"] = side
+                if "client_party" in changes:
+                    name = (changes.pop("client_party") or "").strip()[:160]
+                    clients = [p for p in declared if p.get("client")]
+                    if name and clients:
+                        clients[0]["name"] = name
+                    elif name:
+                        client["side"] = client.get("side") or "Polo ativo"
+                        declared.append({"id": None, "name": name, "side": client["side"], "role": None, "doc": None,
+                                         "client": True, "counsel": None})
+                    else:
+                        for p in clients:
+                            p["client"] = False
+                changes["client"] = client
+                changes["declared_parties"] = cases.party_rows(declared, client.get("side"))
+            if "secret" in changes:
+                changes["secret"] = bool(changes["secret"])
+            if profile_changes is not None:
+                changes["profile"] = cases.profile_merge(s, record, profile_changes)
+            cases.save(s, id, **changes)
+            cases.refresh(s, id, changed=False)
+            # A auditoria guarda só os nomes dos campos, nunca os valores (ficha inclui dados de pessoas).
+            fields = [k for k in changes if k not in ("profile", "declared_parties")]
+            fields += [f"profile.{k}" for k in (profile_changes or {})]
+            s.audit("Sala atualizada", id, actor, ", ".join(sorted(fields)))
+            return process_detail(s, s.get("processes", id))
+
+    @app.put("/api/processes/{id}/parties", tags=["Processos"])
+    def set_parties(id: str, data: PartiesIn, actor: auth.Actor):
+        """Substitui as partes declaradas da sala e recalcula. Marca de cliente precisa estar no mesmo polo."""
+        with session(True) as s:
+            record = room(s, id, actor, write=True)
+            cases.set_parties(s, record, [p.model_dump() for p in data.parties], actor)
+            return process_detail(s, s.get("processes", id))
 
     @app.delete("/api/processes/{id}", tags=["Processos"])
     def remove_process(id: str, actor: auth.Actor):
-        """Remove o processo, a peça anexada e as relações dos dois no grafo. As normas do acervo são mantidas."""
+        """Remove a sala, as peças e as relações delas no grafo. As normas do acervo são mantidas."""
         permissions.require(actor, "process:delete")
         with session(True) as s:
-            record = get(s, "processes", id)
-            if s.referenced(record["document"]):
-                raise HTTPException(409, "Documento citado em decisão, exceção, aprovação ou versão contratual. Não pode ser removido.")
+            record = room(s, id, actor)
+            if any(s.referenced(doc_id) for doc_id in record.get("documents", [])):
+                raise HTTPException(409, "Documento citado em decisão, exceção, aprovação ou versão contratual. "
+                                         "Não pode ser removido.")
             cases.detach(s, record, actor)
             return {"id": id, "removed": True}
 
-    @app.post("/api/processes/{id}/analyze", tags=["Processos"])
-    def analyze_process(id: str, data: ProcessAnalysis, actor: auth.Actor):
-        ai_ready()
+    @app.post("/api/processes/{id}/documents", tags=["Processos"])
+    async def add_piece(id: str, actor: auth.Actor, file: UploadFile = File(...), piece: str | None = Form(None),
+                        side: str | None = Form(None), filed: str | None = Form(None)):
+        """Anexa outra peça à sala. Tipo, polo e data de protocolo podem ser corrigidos depois com PATCH."""
         with session() as s:
-            record = get(s, "processes", id)
-            documents, facts = cases.analysis_sources(s, record, data.mode)
-            title, task = cases.task(record, data.mode)
-            names = governance.personal_names(record.get("parties"))
-        result = synthesize(task, today(), documents, facts=facts, words=280, chars=12000, guidance=cases.GUIDANCE,
-                            names=names, purpose=f"análise de processo · {data.mode}")
+            room(s, id, actor, write=True)
+        name = PureWindowsPath(file.filename or "").name
+        payload = await file.read(cases.MAX_BYTES + 1)
+        if len(payload) > cases.MAX_BYTES:
+            raise HTTPException(413, "O limite é 15 MiB.")
+        text, pages = cases.read(name, payload)
+        with session(True) as s:
+            room(s, id, actor, write=True)
+            record, doc = cases.add_document(s, id, name, text, PureWindowsPath(name).suffix.lower(), len(payload),
+                                             pages, actor, piece=blank(piece), side=blank(side), filed=blank(filed))
+            return {**process_detail(s, record), "added": doc["id"]}
+
+    @app.patch("/api/processes/{id}/documents/{doc}", tags=["Processos"])
+    def edit_piece(id: str, doc: str, data: PieceIn, actor: auth.Actor):
+        with session(True) as s:
+            record = room(s, id, actor, write=True)
+            if doc not in record.get("documents", []):
+                raise HTTPException(404, "Peça não encontrada nesta sala.")
+            changes = {key: blank(value) for key, value in data.model_dump(exclude_unset=True).items()}
+            return process_detail(s, cases.update_piece(s, id, doc, changes, actor))
+
+    @app.delete("/api/processes/{id}/documents/{doc}", tags=["Processos"])
+    def delete_piece(id: str, doc: str, actor: auth.Actor):
+        """Tira a peça da sala. A sala continua; os agregados e as arestas são recalculados."""
+        with session(True) as s:
+            record = room(s, id, actor, write=True)
+            if doc not in record.get("documents", []):
+                raise HTTPException(404, "Peça não encontrada nesta sala.")
+            record = cases.remove_document(s, id, doc, actor)
+            argslib.drop_document(s, record, doc)
+            return process_detail(s, record)
+
+    @app.get("/api/processes/{id}/members", tags=["Processos"])
+    def process_members(id: str, actor: auth.Actor):
+        with session() as s:
+            return members_view(room(s, id, actor).get("members", []))
+
+    @app.put("/api/processes/{id}/members", tags=["Processos"])
+    def set_process_members(id: str, data: MembersIn, actor: auth.Actor):
+        """Define a equipe da sala. Quem edita continua na lista. Perfil fora do cadastro: 422."""
+        with session(True) as s:
+            room(s, id, actor, write=True)
+            unknown = [m for m in data.members if m not in ROLES]
+            if unknown:
+                raise HTTPException(422, f"Perfil desconhecido: {', '.join(unknown)}.")
+            members = list(dict.fromkeys([*data.members, actor]))
+            cases.save(s, id, members=members)
+            s.audit("Equipe da sala alterada", id, actor, ", ".join(members))
+            return members_view(members)
+
+    def source_view(doc):
+        """Fonte como a interface mostra: sem o texto, que fica no servidor."""
+        keys = ("id", "title", "status", "ref", "origin", "steps")
+        return {k: doc[k] for k in keys if k in doc}
+
+    def run_analysis(record, mode, ids, actor):
+        """Pipeline de uma análise: trechos das peças da sala, leis do grafo, síntese com IA e conferência das leis
+        que a resposta cita fora das fontes. Levanta RuntimeError se a IA não devolver análise com fontes verificáveis."""
+        with session() as s:
+            documents, facts = cases.analysis_sources(s, record, mode, ids)
+        title, task = cases.task(record, mode)
+        names = cases.mask_names(record)
+        result = synthesize(task, today(), documents, facts=facts, words=cases.mode_words(mode), chars=12000,
+                            guidance=cases.GUIDANCE, names=names, purpose=f"análise de processo · {mode}",
+                            only=ai_only(record))
         record_calls(actor, result)
         if result["status"] != "generated":
-            raise HTTPException(502, "O NeuraLake não retornou uma análise com fontes verificáveis. Tente novamente.")
+            raise RuntimeError("O NeuraLake não retornou uma análise com fontes verificáveis. Tente novamente.")
         with session() as s:
             outside = cases.unverified(s, record, result["answer"], documents)
-        keys = ("id", "title", "status", "ref", "origin", "steps")
-        view = [{k: doc[k] for k in keys if k in doc} for doc in documents]
+        view = [source_view(doc) for doc in documents]
         cited = set(result["sources"])
-        return {**result, "mode": data.mode, "title": title, "unverified": outside,
+        return {**result, "mode": mode, "title": title, "unverified": outside,
                 "documents": [doc for doc in view if doc["id"] in cited],
                 "legal": [doc for doc in view if doc["id"].startswith("LEX")]}
+
+    @app.post("/api/processes/{id}/analyze", tags=["Processos"])
+    def analyze_process(id: str, data: ProcessAnalysis, actor: auth.Actor):
+        """Análise síncrona das peças da sala (escopo `todas`). Mantida por compatibilidade: a interface usa
+        `POST /api/processes/{id}/analyses`, que roda como tarefa e fica registrada com as peças usadas."""
+        with session() as s:
+            record = pieces_or_409(room(s, id, actor))
+            ai_ready(record)
+            mode = cases.resolve_mode(record, data.mode)
+            ids = [d["id"] for d in cases.scope_checked(s, record, "todas")]
+        try:
+            return run_analysis(record, mode, ids, actor)
+        except RuntimeError as error:
+            raise HTTPException(502, str(error)) from error
+
+    @app.post("/api/processes/{id}/analyses", tags=["Processos"], status_code=202)
+    def create_analysis(id: str, data: AnalysisIn, actor: auth.Actor):
+        """Análise das peças da sala como tarefa. Escopo `todas`, `selecao` (peças escolhidas) ou
+        `desde_ultima_decisao`. Grava em `case_analyses` com as peças usadas e o hash de cada uma."""
+        with session() as s:
+            record = pieces_or_409(room(s, id, actor))
+            ai_ready(record)
+            mode = cases.resolve_mode(record, data.mode)
+            docs = cases.scope_checked(s, record, data.scope, data.documents)
+            snap = cases.snapshot(docs)
+            ids = [d["id"] for d in docs]
+            key = jobslib.cache_key("analise", id, mode, data.scope, json.dumps(snap, sort_keys=True), llm.PROMPT_VERSION)
+
+        def work(report):
+            report("gerando a análise")
+            result = run_analysis(record, mode, ids, actor)
+            report("gravando a análise")
+            entry = {"id": "ANL-" + uuid4().hex[:12], "process": id, "mode": mode, "scope": data.scope,
+                     "documents": ids, "snapshot": snap, "result": result, "actor": actor, "date": today()}
+            with session(True) as s:
+                s.put("case_analyses", entry["id"], **{k: v for k, v in entry.items() if k != "id"})
+            return entry
+
+        return jobs.submit("analise", key, actor, work)
+
+    @app.get("/api/processes/{id}/analyses", tags=["Processos"])
+    def list_analyses(id: str, actor: auth.Actor):
+        """Análises da sala, a mais recente primeiro. `outdated` indica que uma peça usada mudou ou saiu do escopo;
+        `new_documents` lista as peças que entraram no escopo depois."""
+        with session() as s:
+            record = room(s, id, actor)
+            rows = sorted((a for a in s.all("case_analyses") if a["process"] == id),
+                          key=lambda a: (a["date"], a["id"]), reverse=True)
+            out = []
+            for item in rows:
+                now = cases.snapshot(cases.scope_pieces(s, record, item["scope"], item["documents"]))
+                known = {entry["id"] for entry in item["snapshot"]}
+                out.append({**item, "outdated": now != item["snapshot"],
+                            "new_documents": [entry["id"] for entry in now if entry["id"] not in known]})
+            return out
+
+    @app.post("/api/processes/{id}/documents/{doc}/digest", tags=["Processos"], status_code=202)
+    def digest_piece(id: str, doc: str, actor: auth.Actor):
+        """Resumo da peça por IA, como tarefa. O resumo não é fonte: nas análises ele entra como `resumos_das_pecas`."""
+        with session() as s:
+            record = room(s, id, actor, write=True)
+            if doc not in record.get("documents", []):
+                raise HTTPException(404, "Peça não encontrada nesta sala.")
+            document = s.get("documents", doc)
+            ai_ready(record)
+            names = cases.mask_names(record)
+            key = jobslib.cache_key("resumo", document["hash"], llm.PROMPT_VERSION, doc)
+        only = ai_only(record)
+
+        def work(report):
+            report("resumindo a peça")
+            result = synthesize(cases.DIGEST_TASK, today(), cases.digest_source(document), words=150,
+                                chars=cases.DIGEST_CHARS, names=names, purpose="resumo de peça", only=only)
+            record_calls(actor, result)
+            if result["status"] != "generated":
+                raise RuntimeError("O modelo não devolveu um resumo com fontes verificáveis. Tente novamente.")
+            entry = {"document": doc, "hash": document["hash"], "answer": result["answer"],
+                     "sources": result["sources"], "date": today()}
+            with session(True) as s:
+                s.put("digests", f"{doc}:{llm.PROMPT_VERSION}", **entry)
+            return {"id": f"{doc}:{llm.PROMPT_VERSION}", **entry}
+
+        return jobs.submit("resumo", key, actor, work)
+
+    @app.post("/api/processes/{id}/ask", tags=["Processos"])
+    def ask_room(id: str, data: ChatIn, actor: auth.Actor):
+        """Pergunta sobre a sala. Responde em NDJSON: `context` (fontes), depois `answer` ou `error`. Cada pergunta
+        e resposta fica no histórico da sala. Quem não está na equipe recebe 404."""
+        question = data.question.strip()
+        with session() as s:
+            record = pieces_or_409(room(s, id, actor))
+            ai_ready(record)
+            documents = cases.room_sources(s, record, question, record.get("documents", []))
+            for i, item in enumerate(cases.case_law(s, record, "resumo"), 1):
+                documents.append({"id": f"LEX-{i}", "title": item["title"], "status": item["status"],
+                                  "content": item["text"], "ref": item["ref"], "origin": item["origin"],
+                                  "steps": item["steps"]})
+            client = record.get("client") or {}
+            facts = {"lado_do_cliente": {"polo": client.get("side"), "parte": client.get("party")} if client.get("side") else None,
+                     "quadro_de_argumentos": argslib.quadro(s, record),
+                     "alertas_de_citacao": [a["title"] for a in record["alerts"]],
+                     "resumos_das_pecas": cases.piece_summaries(s, cases.ordered(s, record))}
+            if notelib.for_ai(s, record):
+                facts["notas_da_equipe"] = notelib.for_ai(s, record)
+            names = cases.mask_names(record)
+        only = ai_only(record)
+
+        def events():
+            yield json.dumps({"type": "context", "documents": [source_view(d) for d in documents]},
+                             ensure_ascii=False) + "\n"
+            try:
+                result = synthesize(question, today(), documents, facts=facts, words=280, chars=12000,
+                                    guidance=cases.GUIDANCE, names=names, purpose="chat da sala", only=only)
+                record_calls(actor, result)
+                if result["status"] != "generated":
+                    raise HTTPException(502, "A IA não respondeu com fontes verificáveis. Reformule a pergunta.")
+                cited = set(result["sources"])
+                chat_id = "CHT-" + uuid4().hex[:12]
+                answer = {"id": chat_id, "answer": result["answer"], "provider": result["provider"],
+                          "model": result["model"], "grounding": result["grounding"],
+                          "documents": [source_view(d) for d in documents if d["id"] in cited]}
+                with session(True) as s:
+                    s.put("case_chats", chat_id, process=id, actor=actor, question=question, answer=result["answer"],
+                          sources=sorted(cited), date=today())
+                yield json.dumps({"type": "answer", "answer": answer}, ensure_ascii=False) + "\n"
+            except HTTPException as error:
+                yield json.dumps({"type": "error", "message": error.detail}, ensure_ascii=False) + "\n"
+
+        return StreamingResponse(events(), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @app.get("/api/processes/{id}/chats", tags=["Processos"])
+    def list_chats(id: str, actor: auth.Actor):
+        """Histórico de perguntas e respostas da sala, a mais recente primeiro."""
+        with session() as s:
+            room(s, id, actor)
+            return sorted((c for c in s.all("case_chats") if c["process"] == id),
+                          key=lambda c: (c["date"], c["id"]), reverse=True)
+
+    # ---------------------------------------------------------------- tarefas, prazos e notas (fase 4)
+
+    def owner_or_422(record, owner):
+        if owner and owner not in record.get("members", []):
+            raise tasklib.TaskError(422, "O responsável precisa ser da equipe da sala.")
+        return owner
+
+    @app.get("/api/processes/{id}/tasks", tags=["Processos"])
+    def list_tasks(id: str, actor: auth.Actor):
+        """Tarefas e prazos da sala, do vencimento mais próximo ao mais distante."""
+        with session() as s:
+            return tasklib.tasks_of(s, room(s, id, actor))
+
+    @app.post("/api/processes/{id}/tasks", tags=["Processos"], status_code=201)
+    def create_task(id: str, data: TaskIn, actor: auth.Actor):
+        """Cria tarefa ou prazo. Com início e quantidade, o vencimento sai da regra do CPC (`computed`)."""
+        with session(True) as s:
+            record = room(s, id, actor, write=True)
+            return tasklib.create(s, record, actor, title=data.title, kind=data.kind, start=data.start, amount=data.amount,
+                                  unit=data.unit, owner=owner_or_422(record, data.owner),
+                                  origin={"type": data.origin, "ref": data.origin_ref}, status=data.status)
+
+    @app.patch("/api/tasks/{task}", tags=["Processos"])
+    def update_task(task: str, data: TaskPatch, actor: auth.Actor):
+        """Altera tarefa da sala: título, prazo, responsável ou situação. Mudar o início, a quantidade ou a unidade
+        recalcula o vencimento."""
+        with session(True) as s:
+            row = s.get("case_tasks", task)
+            if not row:
+                raise HTTPException(404, "Tarefa não encontrada.")
+            record = room(s, row["process"], actor, write=True)
+            changes = data.model_dump(exclude_unset=True)
+            if "owner" in changes:
+                owner_or_422(record, changes["owner"])
+            return tasklib.update(s, record, {"id": task, **row}, changes, actor)
+
+    @app.delete("/api/tasks/{task}", tags=["Processos"])
+    def delete_task(task: str, actor: auth.Actor):
+        with session(True) as s:
+            row = s.get("case_tasks", task)
+            if not row:
+                raise HTTPException(404, "Tarefa não encontrada.")
+            record = room(s, row["process"], actor, write=True)
+            tasklib.remove(s, record, {"id": task, **row}, actor)
+            return {"id": task, "removed": True}
+
+    @app.get("/api/processes/{id}/notes", tags=["Processos"])
+    def list_notes(id: str, actor: auth.Actor):
+        """Notas da equipe na sala. Só as marcadas com `ai` entram nas análises e no chat."""
+        with session() as s:
+            return notelib.list_for(s, room(s, id, actor))
+
+    @app.post("/api/processes/{id}/notes", tags=["Processos"], status_code=201)
+    def create_note(id: str, data: NoteIn, actor: auth.Actor):
+        with session(True) as s:
+            record = room(s, id, actor, write=True)
+            return notelib.create(s, record, actor, text=data.text, document=data.document, section=data.section,
+                                  argument=data.argument, ai=data.ai)
+
+    @app.patch("/api/notes/{note}", tags=["Processos"])
+    def update_note(note: str, data: NotePatch, actor: auth.Actor):
+        """Altera o texto ou o uso pela IA. Só o autor ou quem tem `process:all` edita."""
+        with session(True) as s:
+            row = s.get("case_notes", note)
+            if not row:
+                raise HTTPException(404, "Nota não encontrada.")
+            record = room(s, row["process"], actor, write=True)
+            if not notelib.can_edit(actor, row):
+                raise HTTPException(403, "Só o autor da nota ou quem tem acesso a todos os processos pode alterá-la.")
+            return notelib.update(s, record, {"id": note, **row}, data.model_dump(exclude_unset=True), actor)
+
+    @app.delete("/api/notes/{note}", tags=["Processos"])
+    def delete_note(note: str, actor: auth.Actor):
+        with session(True) as s:
+            row = s.get("case_notes", note)
+            if not row:
+                raise HTTPException(404, "Nota não encontrada.")
+            record = room(s, row["process"], actor, write=True)
+            if not notelib.can_edit(actor, row):
+                raise HTTPException(403, "Só o autor da nota ou quem tem acesso a todos os processos pode apagá-la.")
+            notelib.remove(s, record, {"id": note, **row}, actor)
+            return {"id": note, "removed": True}
 
     @app.post("/api/processes/{id}/consistency", tags=["Processos"], status_code=202)
     def process_consistency(id: str, actor: auth.Actor):
         """Consistência dos argumentos, como tarefa em segundo plano. Consulte `GET /api/jobs/{id}`."""
-        ai_ready()
         with session() as s:
-            record = get(s, "processes", id)
-            document = s.get("documents", record["document"])
+            record = pieces_or_409(room(s, id, actor, write=True))
+            ai_ready(record)
+            document = cases.ordered(s, record)[0]
             found = consistency.sources(s, record)
-            names = governance.personal_names(record.get("parties"))
+            names = cases.mask_names(record)
+        only = ai_only(record)
         key = jobslib.cache_key("consistencia", document["hash"], llm.PROMPT_VERSION, id)
 
         def work(report):
             report("extraindo argumentos das partes")
             log = []
-            result = consistency.run(record, document, found, names=names, log=log)
+            result = consistency.run(record, document, found, names=names, log=log, only=only)
             report("gravando o resultado")
             with session(True) as s:
                 for telemetry in log:
                     governance.record(s, actor, telemetry)
-                current = get(s, "processes", id)
-                s.put("processes", id, **{**{k: v for k, v in current.items() if k != "id"}, "consistency": result})
+                cases.save(s, id, consistency=result, consistency_outdated=False)
             return result
 
         return jobs.submit("consistencia", key, actor, work)
@@ -645,12 +1142,11 @@ def create_app(db=engine, corpus=None):
     @app.post("/api/processes/{id}/datajud", tags=["Processos"])
     def sync_datajud(id: str, actor: auth.Actor):
         """Consulta o DataJud pelo número CNJ e registra movimentos novos como alerta."""
-        permissions.require(actor, "process:write")
         reason = datajud.blocked()
         if reason:
             raise HTTPException(503, reason)
         with session() as s:
-            record = get(s, "processes", id)
+            record = room(s, id, actor, write=True)
             if not record.get("number"):
                 raise HTTPException(409, "O processo não tem número CNJ identificado.")
             court = record.get("court")
@@ -660,7 +1156,7 @@ def create_app(db=engine, corpus=None):
             raise HTTPException(502, str(error)) from error
         with session(True) as s:
             log = {"purpose": "monitor DataJud", "prompt_version": "datajud", "sha256": governance.digest([record["number"]]),
-                   "bytes": len(record["number"]), "documents": [record["document"]], "masked": 0,
+                   "bytes": len(record["number"]), "documents": list(record.get("documents", [])), "masked": 0,
                    "attempts": [{"provider": "datajud", "status": "ok", "latency_ms": 0}], "provider": "datajud",
                    "model": "DataJud", "status": "ok", "latency_ms": 0}
             governance.record(s, actor, log)
@@ -671,15 +1167,107 @@ def create_app(db=engine, corpus=None):
             if fresh:
                 alerts.insert(0, {"level": "média", "kind": "movimentação_nova", "title": f"{len(fresh)} movimentação(ões) nova(s) no DataJud",
                                   "detail": "; ".join(f"{m['data'][:10]} {m['nome']}" for m in fresh[-5:])})
-            s.put("processes", id, **{**{k: v for k, v in current.items() if k != "id"}, "movements": moves,
-                                      "alerts": alerts,
-                                      "datajud": {"checked": today(), "total": len(moves), "new": fresh}})
+            cases.save(s, id, movements=moves, alerts=alerts,
+                       datajud={"checked": today(), "total": len(moves), "new": fresh})
             s.audit("Movimentos consultados no DataJud", id, actor, f"{len(moves)} movimentos · {len(fresh)} novos")
             if fresh:
                 announce(s, f"Processo {current.get('number')}: {len(fresh)} movimentação(ões) nova(s) no DataJud.")
+            # Intimações, publicações e citações novas viram propostas de prazo; avisos de vencimento são reavaliados.
+            tasklib.from_movements(s, s.get("processes", id), fresh)
+            tasklib.soon_all(s, s.get("processes", id))
             result = process_detail(s, s.get("processes", id))
         deliver()
         return result
+
+    # ---------------------------------------------------------------- mapa de argumentos (fase 2)
+
+    @app.get("/api/processes/{id}/arguments", tags=["Processos"])
+    def list_arguments(id: str, actor: auth.Actor):
+        """Teses da sala, com `status` e `law` (situação das citações) calculados agora."""
+        with session() as s:
+            return argslib.view(s, room(s, id, actor))
+
+    @app.get("/api/processes/{id}/board", tags=["Processos"])
+    def process_board(id: str, actor: auth.Actor):
+        """Quadro da sala: teses por polo, propostas e, com lado do cliente, as colunas a favor, contra, sem
+        resposta e em disputa."""
+        with session() as s:
+            return argslib.board(s, room(s, id, actor))
+
+    @app.post("/api/processes/{id}/arguments", tags=["Processos"], status_code=201)
+    def create_argument(id: str, data: ArgumentIn, actor: auth.Actor):
+        """Tese cadastrada à mão. Já nasce confirmada e entra no grafo."""
+        with session(True) as s:
+            record = room(s, id, actor, write=True)
+            arg = argslib.manual(s, record, {**data.model_dump(), "actor": actor})
+            argslib.sync_graph(s, record)
+            return argslib.one(s, record, arg["id"])
+
+    @app.post("/api/processes/{id}/arguments/confirm", tags=["Processos"])
+    def confirm_arguments(id: str, data: ConfirmIn, actor: auth.Actor):
+        """Confirma propostas em lote. Só as confirmadas entram no grafo."""
+        with session(True) as s:
+            record = room(s, id, actor, write=True)
+            done = argslib.confirm(s, record, data.ids)
+            argslib.sync_graph(s, record)
+            return {"confirmed": done, "board": argslib.board(s, record)}
+
+    @app.post("/api/processes/{id}/documents/{doc}/arguments/extract", tags=["Processos"], status_code=202)
+    def extract_arguments(id: str, doc: str, actor: auth.Actor):
+        """Propostas de teses (peça de polo) ou de decisão (peça de juízo), como tarefa em segundo plano.
+        Propostas não entram no grafo até serem confirmadas."""
+        with session() as s:
+            record = room(s, id, actor, write=True)
+            if doc not in record.get("documents", []):
+                raise HTTPException(404, "Peça não encontrada nesta sala.")
+            document = s.get("documents", doc)
+            side = cases.meta(document).get("side")
+            if side not in (*argslib.PARTY_SIDES, argslib.JUDGE):
+                raise HTTPException(422, "Só peças de polo ou do juízo têm teses ou decisões para extrair.")
+            ai_ready(record)
+            opposing = argslib.inputs_for(s, record, side)
+            piece = cases.meta(document).get("piece")
+            names = cases.mask_names(record)
+            key = jobslib.cache_key("teses", document["hash"], llm.PROMPT_VERSION, id,
+                                    ",".join(sorted(t["id"] for t in opposing)))
+        only = ai_only(record)
+
+        def work(report):
+            report("lendo a peça")
+            log = []
+            outcome = argslib.run_extraction(document, side, piece, opposing, names=names, log=log, only=only)
+            report("gravando propostas")
+            with session(True) as s:
+                for telemetry in log:
+                    governance.record(s, actor, telemetry)
+                return argslib.store_proposals(s, s.get("processes", id), document, side, outcome, actor)
+
+        return jobs.submit("teses", key, actor, work)
+
+    @app.patch("/api/arguments/{arg}", tags=["Processos"])
+    def edit_argument(arg: str, data: ArgumentPatch, actor: auth.Actor):
+        """Altera a tese: texto, tipo, premissas, provas, rebates, confirmação, status manual ou decisão.
+        `accept_ruling=true` aceita a proposta de decisão da IA."""
+        with session(True) as s:
+            current = s.get("arguments", arg)
+            if not current:
+                raise HTTPException(404, "Tese não encontrada.")
+            record = room(s, current["process"], actor, write=True)
+            argslib.patch(s, record, current, data.model_dump(exclude_unset=True))
+            argslib.sync_graph(s, record)
+            return argslib.one(s, record, arg)
+
+    @app.delete("/api/arguments/{arg}", tags=["Processos"])
+    def remove_argument(arg: str, actor: auth.Actor):
+        """Apaga a tese, o nó e as arestas dela, e tira o ID dos rebates das outras."""
+        with session(True) as s:
+            current = s.get("arguments", arg)
+            if not current:
+                raise HTTPException(404, "Tese não encontrada.")
+            record = room(s, current["process"], actor, write=True)
+            argslib.forget(s, arg)
+            argslib.sync_graph(s, record)
+            return {"id": arg, "removed": True}
 
     # ---------------------------------------------------------------- tarefas
 
@@ -995,7 +1583,7 @@ def create_app(db=engine, corpus=None):
         with session() as s:
             return retrieve(s, data.task, context_contract(s, data))
 
-    def prepare_query(data):
+    def prepare_query(data, actor):
         task = data.task.strip()
         if not task:
             raise HTTPException(422, "Informe uma pergunta.")
@@ -1004,8 +1592,16 @@ def create_app(db=engine, corpus=None):
             contract = context_contract(s, data)
             documents = generation_documents(s, task, contract)
             network = graph(s, contract, 3)
-            documents += legal_sources(s, task, contract, network) + process_sources(s, task, contract, network)
+            documents += legal_sources(s, task, contract, network) + process_sources(s, task, contract, network,
+                                                                                    actor=actor)
             names = process_names(s)
+            # Fonte de sala em segredo de justiça: a consulta só pode seguir para o modelo local.
+            secret_rooms = {p["id"] for p in s.all("processes") if p.get("secret")}
+            sensitive = any(cases.meta(s.get("documents", d["id"]) or {}).get("process") in secret_rooms
+                            for d in documents if d["id"].startswith("DOC-PROC-"))
+        if sensitive:
+            ai_ready({"secret": True})
+        only = {"local"} if sensitive else None
         nodes = {node["id"]: node["label"] for node in network["nodes"]}
         edges = {edge["id"]: edge for edge in network["edges"]}
         sources = []
@@ -1030,10 +1626,10 @@ def create_app(db=engine, corpus=None):
             sources.append({"id": doc["id"], "title": doc["title"], "status": doc["status"],
                             "path": path, "steps": steps, "selection_reasons": doc["selection_reasons"],
                             **({"ref": doc["ref"]} if doc.get("ref") else {})})
-        return task, contract, documents, sources, nodes.get(contract, contract), names
+        return task, contract, documents, sources, nodes.get(contract, contract), names, only
 
-    def generate_query(task, contract, documents, sources, names, actor):
-        result = synthesize(task, today(), documents, names=names, purpose="consulta contextual")
+    def generate_query(task, contract, documents, sources, names, actor, only=None):
+        result = synthesize(task, today(), documents, names=names, purpose="consulta contextual", only=only)
         record_calls(actor, result)
         if result["status"] == "no_sources":
             raise HTTPException(422, "O acervo não contém fontes para esta consulta.")
@@ -1047,19 +1643,19 @@ def create_app(db=engine, corpus=None):
 
     @app.post("/api/context/query", tags=["Contexto"])
     def query_context(data: ContextRequest, actor: auth.Actor):
-        task, contract, documents, sources, _, names = prepare_query(data)
-        return generate_query(task, contract, documents, sources, names, actor)
+        task, contract, documents, sources, _, names, only = prepare_query(data, actor)
+        return generate_query(task, contract, documents, sources, names, actor, only)
 
     @app.post("/api/context/query/stream", tags=["Contexto"])
     def stream_query(data: ContextRequest, actor: auth.Actor):
-        task, contract, documents, sources, label, names = prepare_query(data)
+        task, contract, documents, sources, label, names, only = prepare_query(data, actor)
         masked_payload, _ = governance.mask_payload(context_payload(task, today(), documents), names)
 
         def events():
             yield json.dumps({"type": "context", "label": label, "documents": sources,
                               "payload": masked_payload}) + "\n"
             try:
-                answer = generate_query(task, contract, documents, sources, names, actor)
+                answer = generate_query(task, contract, documents, sources, names, actor, only)
                 yield json.dumps({"type": "answer", "answer": answer}) + "\n"
             except HTTPException as error:
                 yield json.dumps({"type": "error", "message": error.detail}) + "\n"
@@ -1185,7 +1781,53 @@ class ContextRequest(BaseModel):
 
 
 class ProcessAnalysis(BaseModel):
-    mode: str = Field(default="resumo", pattern=r"^(resumo|criticos|legais|acusacao|defesa|contratos|providencias)$")
+    mode: str = Field(default="resumo", pattern=r"^(resumo|criticos|legais|acusacao|defesa|contratos|providencias|"
+                                                r"favor_cliente|favor_adversario|responder|audiencia)$")
+
+
+class TaskIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    kind: str = Field(default="tarefa", pattern=r"^(prazo|tarefa)$")
+    start: str | None = Field(default=None, max_length=10)
+    amount: int | None = Field(default=None, ge=1, le=3650)
+    unit: str | None = Field(default=None, max_length=20)
+    owner: str | None = Field(default=None, max_length=60)
+    origin: str = Field(default="manual", pattern=r"^(manual|argumento)$")
+    origin_ref: str | None = Field(default=None, max_length=80)
+    status: str = Field(default="aberta", pattern=r"^(aberta|proposta)$")
+
+
+class TaskPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    kind: str | None = Field(default=None, pattern=r"^(prazo|tarefa)$")
+    start: str | None = Field(default=None, max_length=10)
+    amount: int | None = Field(default=None, ge=1, le=3650)
+    unit: str | None = Field(default=None, max_length=20)
+    owner: str | None = Field(default=None, max_length=60)
+    status: str | None = Field(default=None, pattern=r"^(proposta|aberta|concluída|cancelada)$")
+
+
+class NoteIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    document: str | None = Field(default=None, max_length=80)
+    section: str | None = Field(default=None, max_length=200)
+    argument: str | None = Field(default=None, max_length=80)
+    ai: bool = False
+
+
+class NotePatch(BaseModel):
+    text: str | None = Field(default=None, min_length=1, max_length=4000)
+    ai: bool | None = None
+
+
+class AnalysisIn(BaseModel):
+    mode: str = Field(default="resumo", max_length=30)
+    scope: str = Field(default="todas", max_length=30)
+    documents: list[str] | None = Field(default=None, max_length=50)
+
+
+class ChatIn(BaseModel):
+    question: str = Field(min_length=1, max_length=1500)
 
 
 class EvaluationRequest(BaseModel):
@@ -1221,6 +1863,110 @@ class RuleIn(BaseModel):
     authority: str | None = Field(default=None, max_length=60)
     suggestion: str | None = Field(default=None, max_length=400)
     informal: bool = False
+
+
+class PartyIn(BaseModel):
+    id: str | None = Field(default=None, max_length=20)
+    name: str = Field(min_length=3, max_length=160)
+    side: Literal["Polo ativo", "Polo passivo"]
+    role: str | None = Field(default=None, max_length=40)
+    doc: str | None = Field(default=None, max_length=30)
+    client: bool = False
+    counsel: str | None = Field(default=None, max_length=160)
+
+
+class ProfileIn(BaseModel):
+    """Ficha do processo. Campo enviado como null é limpo; campo ausente fica como está."""
+    area: str | None = Field(default=None, max_length=20)
+    phase: str | None = Field(default=None, max_length=40)
+    court_unit: str | None = Field(default=None, max_length=200)
+    classe: str | None = Field(default=None, max_length=200)
+    subjects: list[str] | None = Field(default=None, max_length=10)
+    filed: str | None = Field(default=None, max_length=10)
+    value: float | None = Field(default=None, ge=0)
+    objective: str | None = Field(default=None, max_length=1000)
+    objective_ai: bool | None = None
+    risk: str | None = Field(default=None, max_length=20)
+    provision: float | None = Field(default=None, ge=0)
+    contracts: list[str] | None = Field(default=None, max_length=10)
+    owner: str | None = Field(default=None, max_length=60)
+    no_deadline: bool | None = None
+    sources: dict[str, Literal["informado", "datajud"]] | None = None
+
+
+class DeadlineIn(BaseModel):
+    """Prazo cadastrado junto com a sala. Sem início, a tarefa fica sem vencimento calculado."""
+    title: str = Field(default="Prazo", min_length=1, max_length=200)
+    start: str | None = Field(default=None, max_length=10)
+    amount: int | None = Field(default=None, ge=1, le=3650)
+    unit: str | None = Field(default="dias úteis", max_length=20)
+    owner: str | None = Field(default=None, max_length=60)
+
+
+class RoomIn(BaseModel):
+    number: str | None = Field(default=None, max_length=40)
+    title: str | None = Field(default=None, max_length=160)
+    client_side: str | None = None
+    client_party: str | None = Field(default=None, max_length=160)
+    secret: bool = False
+    parties: list[PartyIn] | None = Field(default=None, max_length=20)
+    profile: ProfileIn | None = None
+    members: list[str] | None = Field(default=None, max_length=20)
+    deadline: DeadlineIn | None = None
+
+
+class RoomPatch(BaseModel):
+    title: str | None = Field(default=None, max_length=160)
+    client_side: str | None = None
+    client_party: str | None = Field(default=None, max_length=160)
+    secret: bool | None = None
+    profile: ProfileIn | None = None
+
+
+class PieceIn(BaseModel):
+    piece: str | None = Field(default=None, max_length=60)
+    side: str | None = Field(default=None, max_length=20)
+    filed: str | None = Field(default=None, max_length=10)
+    reviewed: bool | None = None
+
+
+class PartiesIn(BaseModel):
+    parties: list[PartyIn] = Field(max_length=20)
+
+
+class LookupIn(BaseModel):
+    number: str = Field(max_length=40)
+
+
+class MembersIn(BaseModel):
+    members: list[str] = Field(max_length=20)
+
+
+class ArgumentIn(BaseModel):
+    document: str = Field(max_length=80)
+    section: str = Field(max_length=300)
+    side: str | None = Field(default=None, max_length=20)
+    kind: str = Field(default="fato", max_length=20)
+    text: str = Field(max_length=400)
+    premises: list[str] = Field(default_factory=list, max_length=6)
+    rebuts: list[str] = Field(default_factory=list, max_length=30)
+    evidence: list[dict] = Field(default_factory=list, max_length=10)
+
+
+class ArgumentPatch(BaseModel):
+    text: str | None = Field(default=None, max_length=400)
+    kind: str | None = Field(default=None, max_length=20)
+    premises: list[str] | None = Field(default=None, max_length=6)
+    evidence: list[dict] | None = Field(default=None, max_length=10)
+    rebuts: list[str] | None = Field(default=None, max_length=30)
+    confirmed: bool | None = None
+    override: str | None = Field(default=None, max_length=30)
+    ruled: dict | None = None
+    accept_ruling: bool = False
+
+
+class ConfirmIn(BaseModel):
+    ids: list[str] = Field(max_length=200)
 
 
 class DraftIn(BaseModel):

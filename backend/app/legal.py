@@ -9,6 +9,7 @@ from collections import Counter
 from functools import lru_cache
 from math import ceil, log
 
+from . import permissions
 from .corpus import ALIASES, CITATION, PREFIX, citations, full_year, number
 from .rules import live_rules
 from .store import normalize, tokens
@@ -511,14 +512,17 @@ PROCESS_TERMS = ("processo", "acao judicial", "litigio", "judicial", "contestaca
                  "tribunal", "cnj", "reu ", "autora", "demanda")
 
 
-def process_sources(s, task, contract_id, network, limit=2):
-    """Processos anexados ligados ao contrato ou ao fornecedor, quando a pergunta trata de litígios."""
+def process_sources(s, task, contract_id, network, limit=2, actor=None):
+    """Processos anexados ligados ao contrato ou ao fornecedor, quando a pergunta trata de litígios. Com `actor`,
+    salas que o ator não vê (fora da equipe e sem `process:all`) ficam de fora."""
     q = normalize(task) + " "
     if not any(t in q for t in PROCESS_TERMS):
         return []
     contract = s.get("contracts", contract_id)
     picked = []
     for p in s.all("processes"):
+        if actor is not None and actor not in p.get("members", []) and "process:all" not in permissions.permissions(actor):
+            continue
         if contract_id in p.get("contracts", []) or contract["supplier"] in p.get("suppliers", []):
             picked.append(p)
     sources = []
@@ -536,7 +540,7 @@ def process_sources(s, task, contract_id, network, limit=2):
 
 
 def summary_text(p):
-    parts = [f"Processo {p.get('number') or 'sem número CNJ'}", p.get("classe"), p.get("piece")]
+    parts = [f"Processo {p.get('number') or 'sem número CNJ'}", p.get("classe")]
     lines = [" · ".join(x for x in parts if x)]
     for party in p.get("parties", []):
         lines.append(f"{party['side']}: {party['name']}")

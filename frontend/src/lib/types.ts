@@ -19,3 +19,40 @@ export type GraphEntity = {id: string; label: string; type: string; document?: s
 export type GraphRelation = {id: string; source: string; target: string; type: string; document?: string; section?: string; count?: number}
 export type GraphData = {nodes: GraphEntity[]; edges: GraphRelation[]; paths: Record<string, string[]>
   limits?: Record<string, {shown: number; total: number}>}
+
+export type Side = 'Polo ativo' | 'Polo passivo' | 'Juízo' | 'Perito' | 'Terceiro'
+export type PartySide = 'Polo ativo' | 'Polo passivo'
+/** Situação da sala calculada pelo servidor (`processes.situation`): nada disto é calculado no cliente. */
+export type Situation = {phase: string | null; phase_hint: {phase: string; reason: string} | null
+  next_task: {id: string; title: string; due: string; overdue: boolean; soon: boolean; business_days: number} | null
+  last_event: {date: string; text: string; source: string; document: string | null} | null
+  theses: Record<Column, number> | null; proposals: {tasks: number; arguments: number}}
+export type Readiness = {done: number; total: number; items: {key: string; label: string; done: boolean}[]}
+export type CaseDocument = {id: string; title: string; piece: string; side: Side | null; filed: string | null
+  format: string; pages: number | null; chars: number; alerts: number; synthetic?: boolean
+  summary?: {answer: string; date: string} | null}
+export type Room = Row & {id: string; number: string | null; title: string; court: string | null
+  client: {side: 'Polo ativo' | 'Polo passivo' | null; party: string | null}; secret: boolean
+  members: string[]; documents: string[]; case_documents: CaseDocument[]; consistency_outdated?: boolean}
+export type Run = (path: string, payload: object | FormData, label: string, method?: 'DELETE' | 'PATCH' | 'PUT')
+  => Promise<Row | undefined>
+
+export type Kind = 'fato' | 'direito' | 'preliminar'
+export type Ruling = {document: string; section: string | null; result: 'acolhida' | 'rejeitada' | 'prejudicada'}
+export type ArgumentLaw = {id?: string; norma: string; artigo: string | null; status: string}
+export type Argument = {id: string; text: string; side: Side; kind: Kind; document: string; section: string | null
+  premises: string[]; citations: string[]; status: string; confirmed: boolean; origin: string; rebuts: string[]
+  evidence: {document: string; section: string; excerpt: string}[]; law: ArgumentLaw[]
+  ruled: Ruling | null; ruling_proposal: Ruling | null}
+export type Column = 'favor' | 'contra' | 'sem_resposta' | 'em_disputa'
+export type Board = {client: Side | null; columns: Record<Column, {argument: Argument; reasons: string[]}[]> | null
+  by_side: Record<string, Argument[]>; proposals: Argument[]; notice: string | null}
+
+export type TaskStatus = 'proposta' | 'aberta' | 'concluída' | 'cancelada'
+export type Task = {id: string; title: string; kind: 'prazo' | 'tarefa'; status: TaskStatus; start: string | null
+  amount: number | null; unit: 'dias úteis' | 'dias corridos' | null; due: string | null
+  computed: {regra: string; vencimento: string; feriados_excluidos: string[]; dias_em_recesso: number} | null
+  origin: {type: 'movimento' | 'argumento' | 'decisão' | 'manual'; ref: string | null}
+  owner: string | null; overdue: boolean; soon: boolean; created: string; actor: string}
+export type Note = {id: string; text: string; document: string | null; section: string | null; argument: string | null
+  ai: boolean; actor: string; date: string}

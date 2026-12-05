@@ -1,7 +1,14 @@
 """Tarefas em segundo plano (falha e fluxo SSE) e leitura de PDF isolada da API (recusa e tempo limite)."""
 import time
+from contextlib import contextmanager
 
-from backend.app import consistency, processes
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+
+from backend.app import auth, consistency, processes
+from backend.app.jobs import Jobs, cache_key, job_id
+from backend.app.main import create_app
+from backend.app.store import Store, metadata
 
 
 def wait_job(client, job_id, limit=10.0):
@@ -52,3 +59,46 @@ def test_pdf_reading_has_a_time_limit_outside_the_api_process(app_client, monkey
     assert response.status_code == 422 and "tempo limite" in response.json()["detail"]
     assert time.time() - started < 15
     assert app_client.get("/api/health").status_code == 200
+
+
+def record(**changes):
+    return {"kind": "teste", "key": "k", "owner": "mariana", "status": "em andamento", "stage": "lendo",
+            "result": None, "error": None, "date": "2026-12-05", "started": time.time(), **changes}
+
+
+def test_job_em_andamento_vira_erro_no_reinicio(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'reinicio.sqlite'}")
+    metadata.create_all(engine)
+    with engine.begin() as conn:
+        Store(conn).put("jobs", "JOB-travado", **record())
+    with TestClient(create_app(engine)) as client:
+        client.headers.update({"Authorization": "Bearer " + auth.issue("mariana")})
+        job = client.get("/api/jobs/JOB-travado").json()
+    assert job["status"] == "erro" and job["stage"] == "erro"
+    assert job["error"] == "Tarefa interrompida pelo reinício do servidor. Execute de novo."
+
+
+def test_job_abandonado_roda_de_novo(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'abandono.sqlite'}", connect_args={"check_same_thread": False})
+    metadata.create_all(engine)
+
+    @contextmanager
+    def session(write=False):
+        with engine.begin() as conn:
+            yield Store(conn)
+
+    key = cache_key("teste", "entrada")
+    with engine.begin() as conn:
+        Store(conn).put("jobs", job_id(key), **record(key=key, started=time.time() - 2000))
+    runs = []
+
+    def work(report):
+        runs.append(report)
+        return {"ok": True}
+
+    jobs = Jobs(session)
+    jobs.submit("teste", key, "mariana", work)
+    started = time.time()
+    while time.time() - started < 10 and jobs.get(job_id(key))["status"] != "concluída":
+        time.sleep(0.05)
+    assert len(runs) == 1 and jobs.get(job_id(key))["status"] == "concluída"

@@ -16,7 +16,7 @@ DEFAULT = {
     "mariana": {"contract:review", "contract:revise", "document:write", "document:delete", "process:write",
                 "process:delete", "impact:run"},
     "ricardo": {"contract:review", "exception:grant", "policy:publish", "policy:draft", "impact:run",
-                "document:write", "document:delete", "process:write", "process:delete", "demo:reset",
+                "document:write", "document:delete", "process:write", "process:delete", "process:all", "demo:reset",
                 "notification:configure"},
     "beatriz": {"contract:review", "approval:privacy", "impact:run"},
     "camila": {"contract:review", "approval:security", "impact:run"},

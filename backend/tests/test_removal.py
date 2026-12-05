@@ -41,19 +41,22 @@ def test_base_documents_are_kept(client):
 
 def test_process_removal_takes_its_piece_with_it(client):
     pid = client.post("/api/processes/sample").json()["id"]
-    doc = client.get(f"/api/processes/{pid}").json()["document"]
+    doc = client.get(f"/api/processes/{pid}").json()["documents"][0]
     assert client.delete(f"/api/processes/{pid}").json() == {"id": pid, "removed": True}
     assert client.get(f"/api/processes/{pid}").status_code == 404
     assert client.get(f"/api/documents/{doc}").status_code == 404
     assert pid not in [p["id"] for p in client.get("/api/processes").json()]
 
 
-def test_removing_a_process_piece_removes_the_process(client):
+def test_removing_a_process_piece_keeps_the_room(client):
+    # Na sala, remover uma peça tira só a peça; a sala continua, com os agregados recalculados.
     pid = client.post("/api/processes/sample").json()["id"]
-    doc = client.get(f"/api/processes/{pid}").json()["document"]
+    doc = client.get(f"/api/processes/{pid}").json()["documents"][0]
     assert client.delete(f"/api/documents/{doc}").status_code == 200
-    assert client.get(f"/api/processes/{pid}").status_code == 404
-    assert pid not in [p["id"] for p in client.get("/api/processes").json()]
+    room = client.get(f"/api/processes/{pid}")
+    assert room.status_code == 200 and room.json()["documents"] == []
+    assert client.get(f"/api/documents/{doc}").status_code == 404
+    assert pid in [p["id"] for p in client.get("/api/processes").json()]
 
 
 def test_removing_unknown_items_returns_not_found(client):

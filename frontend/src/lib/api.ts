@@ -62,9 +62,9 @@ export async function fetchApi(path: string, init: RequestInit = {}): Promise<Re
   return attempt()
 }
 
-export async function api(path: string, payload?: object | FormData, method?: 'DELETE'): Promise<any> {
+export async function api(path: string, payload?: object | FormData, method?: 'DELETE' | 'PATCH' | 'PUT'): Promise<any> {
   const init: RequestInit = {method: method ?? (payload === undefined ? 'GET' : 'POST')}
-  if (!method && payload !== undefined) {
+  if (method !== 'DELETE' && payload !== undefined) {
     if (payload instanceof FormData) init.body = payload
     else {
       init.body = JSON.stringify(payload)

@@ -219,11 +219,11 @@ def test_explanation_and_process_analysis_use_verified_law(client, monkeypatch):
     item = client.post("/api/processes/sample").json()
     analysis = client.post(f"/api/processes/{item['id']}/analyze", json={"mode": "legais"}).json()
     sent = calls[-1]
-    assert sent["documents"][0]["id"] == item["document"] and sent["chars"] == 12000
+    assert sent["documents"][0]["id"] == item["documents"][0] and sent["chars"] == 12000
     assert "somente a partir das fontes LEX" in sent["guidance"]
     titles = [d["title"] for d in sent["documents"]]
     assert titles.index("Código Civil de 1916 · Art. 924") < titles.index("Código Civil · Art. 412")
-    assert analysis["documents"][0]["id"] == item["document"] and analysis["title"] == "Pontos legais"
+    assert analysis["documents"][0]["id"] == item["documents"][0] and analysis["title"] == "Pontos legais"
     # Toda lei enviada à IA vem de um caminho do grafo que parte do processo.
     legal_items = {d["title"]: d for d in analysis["legal"]}
     successor = legal_items["Código Civil · Art. 2.045"]
@@ -236,7 +236,8 @@ def test_explanation_and_process_analysis_use_verified_law(client, monkeypatch):
     assert all(d["steps"][0]["type"].startswith("CASE_") for d in analysis["legal"])
     client.post(f"/api/processes/{item['id']}/analyze", json={"mode": "defesa"})
     assert "polo passivo (DataCloud Tecnologia Ltda.)" in calls[-1]["task"]
-    assert calls[-1]["facts"]["peca_apresentada_por"] == "Polo passivo: DataCloud Tecnologia Ltda."
+    assert {"documento": item["documents"][0], "apresentada_por": "Polo passivo: DataCloud Tecnologia Ltda."} \
+        in calls[-1]["facts"]["quem_apresentou_cada_peca"]
     assert client.post(f"/api/processes/{item['id']}/analyze", json={"mode": "parecer"}).status_code == 422
     contracts = client.post(f"/api/processes/{item['id']}/analyze", json={"mode": "contratos"})
     assert contracts.status_code == 200 and "verificacoes_da_revisao" in calls[-1]["facts"]
@@ -278,7 +279,7 @@ def test_uploads_pdf_datajud_and_invalid_number(client):
     pytest.importorskip("pypdf")
     text = "Processo 1023456-11.2025.8.26.0100. Reu: DataCloud Tecnologia Ltda. Aplica-se o art. 413 do Codigo Civil."
     item = client.post("/api/processes", files={"file": ("peca.pdf", pdf(text), "application/pdf")}).json()
-    assert item["format"] == ".pdf" and item["alerts"][0]["kind"] == "cnj_invalido"
+    assert item["case_documents"][0]["format"] == ".pdf" and item["alerts"][0]["kind"] == "cnj_invalido"
     assert any(n["id"] == CC for n in item["norms"])
     datajud = {"hits": {"hits": [{"_source": {
         "numeroProcesso": "10234567920258260100", "classe": {"nome": "Procedimento Comum Cível"}, "tribunal": "TJSP",

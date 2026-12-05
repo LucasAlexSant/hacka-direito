@@ -11,8 +11,8 @@ export const sourceLink = (doc: SourceDoc, docLink: DocLink, label?: string) => 
   ? docLink(doc.ref.id, label ?? doc.title, doc.ref.section || undefined)
   : docLink(doc.id, label ?? doc.title)
 
-export function LegalAlert({alert, docLink, openProcess, openContract, document}: {alert: Row; docLink: DocLink;
-  openProcess?: (id: string) => void; openContract?: (id: string) => void; document?: string}) {
+export function LegalAlert({alert, docLink, openProcess, openContract, document, origin}: {alert: Row; docLink: DocLink;
+  openProcess?: (id: string) => void; openContract?: (id: string) => void; document?: string; origin?: ReactNode}) {
   const level = levels[alert.level] || levels.info
   const links: ReactNode[] = [
     alert.process && openProcess && <Button key="process" variant="link" size="sm" onClick={() => openProcess(alert.process)}>Abrir processo</Button>,
@@ -24,7 +24,7 @@ export function LegalAlert({alert, docLink, openProcess, openContract, document}
   return <div className={cn('rounded-xl border-l-[3px] bg-paper px-4 py-3.5 ring-1 ring-line', level.accent)}>
     <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
       <p className="font-semibold text-ink">{alert.title}</p>
-      <Badge tone={level.tone}>{level.label}</Badge>
+      <div className="flex flex-wrap items-center gap-2">{origin}<Badge tone={level.tone}>{level.label}</Badge></div>
     </div>
     {alert.detail && <p className="mt-1.5 text-sm leading-relaxed text-ink-2">{alert.detail}</p>}
     {links.length > 0 && <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5">{links}</div>}

@@ -10,7 +10,8 @@ import { GuideBar, Sidebar, Topbar } from './components/Shell'
 import { CommandPalette } from './components/CommandPalette'
 import { Contracts, Overview } from './pages/Overview'
 import { Review } from './pages/Review'
-import { Processes } from './pages/Processes'
+import { Processes } from './pages/processes'
+import { NoteAction } from './pages/processes/notes'
 import { Knowledge } from './pages/Documents'
 import { Decisions, Impact, Policies } from './pages/Governance'
 import { GraphPage } from './pages/Graph'
@@ -105,10 +106,10 @@ export function App() {
     if (result) setDocument('')
   }
   async function removeProcess(id: string) {
-    if (!confirm('Remover o processo e a peça anexada? As relações no grafo serão apagadas. Esta ação não pode ser desfeita.')) return
-    await run('/processes/' + encodeURIComponent(id), {}, 'Remoção do processo', 'DELETE')
+    if (!confirm('Remover a sala, as peças anexadas e as relações no grafo? Esta ação não pode ser desfeita.')) return
+    await run('/processes/' + encodeURIComponent(id), {}, 'Remoção da sala', 'DELETE')
   }
-  async function run(path: string, payload: object | FormData, label: string, method?: 'DELETE') {
+  async function run(path: string, payload: object | FormData, label: string, method?: 'DELETE' | 'PATCH' | 'PUT') {
     setBusy(label); setError(''); setMessage('')
     try {
       const result = await api(path, payload, method)
@@ -180,7 +181,7 @@ export function App() {
             approve={field => run('/approvals', {contract, field}, 'Registro da aprovação')}
             roles={roles} setActor={switchActor} nav={nav} openProcess={openProcess}/>}
           {page === 'processes' && <Processes revision={revision} busy={!!busy} run={run} docLink={docLink} remove={removeProcess}
-            selected={processId} select={setProcessId} openContract={openReview}/>}
+            selected={processId} select={setProcessId} openContract={openReview} roles={roles}/>}
           {page === 'knowledge' && <Knowledge revision={revision} sources={sources} docLink={docLink} busy={!!busy} remove={removeDocument}
             upload={async f => {
               const data = new FormData()
@@ -243,6 +244,10 @@ export function App() {
             {details.hash && <p className="font-mono text-[11px] break-all text-faint">SHA-256 {details.hash}</p>}
           </div>
         </Disclosure>}
+        {details.id && details.metadata?.process && <div className="flex flex-wrap items-center gap-2 border-t border-line pt-5">
+          <NoteAction processId={details.metadata.process} document={document} section={documentSection || null}
+            busy={!!busy} run={run} label={documentSection ? `Nota sobre “${documentSection}”` : 'Nota sobre a peça'}/>
+        </div>}
         {details.id && removable(details) && <div className="border-t border-line pt-5">
           <Button variant="ghost" className="text-danger hover:bg-danger-soft" onClick={() => removeDocument(document, Boolean(details.metadata?.process))}>
             <Trash2 size={15} aria-hidden="true"/>Remover do acervo</Button>

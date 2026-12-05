@@ -15,6 +15,17 @@ import time
 from .store import today
 
 FINAL = ("concluída", "erro")
+# Job "em andamento" há mais tempo que isso foi abandonado (a thread morreu com o processo).
+STALE_AFTER = 900
+INTERRUPTED = "Tarefa interrompida pelo reinício do servidor. Execute de novo."
+
+
+def keeps(job, now=None):
+    """Concluído, ou em andamento e recente: não se refaz. Erro e job abandonado se refazem."""
+    if job["status"] == "concluída":
+        return True
+    now = time.time() if now is None else now
+    return job["status"] == "em andamento" and now - job.get("started", 0) <= STALE_AFTER
 
 
 def cache_key(kind, *parts):
@@ -34,13 +45,21 @@ class Jobs:
         with self.session() as s:
             return s.get("jobs", id)
 
+    def recover(self):
+        """Chamado na subida do servidor: job em andamento de um processo anterior nunca termina, então vira erro."""
+        with self.session(True) as s:
+            for job in s.all("jobs"):
+                if job["status"] == "em andamento":
+                    s.put("jobs", job["id"], **{**{k: v for k, v in job.items() if k != "id"},
+                                                "status": "erro", "stage": "erro", "error": INTERRUPTED})
+
     def submit(self, kind, key, owner, work):
-        """Inicia `work(report)` em uma thread e devolve o job. Se o mesmo job já existe em andamento ou
-        concluído, devolve o existente. `report(stage)` grava o andamento."""
+        """Inicia `work(report)` em uma thread e devolve o job. Se o mesmo job já existe concluído ou em andamento
+        e recente, devolve o existente; abandonado ou com erro, roda de novo. `report(stage)` grava o andamento."""
         id = job_id(key)
         with self.session(True) as s:
             current = s.get("jobs", id)
-            if current and current["status"] in ("em andamento",) + FINAL and current["status"] != "erro":
+            if current and keeps(current):
                 return current
             record = {"kind": kind, "key": key, "owner": owner, "status": "em andamento", "stage": "na fila",
                       "result": None, "error": None, "date": today(), "started": time.time()}

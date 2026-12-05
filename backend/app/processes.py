@@ -13,9 +13,13 @@ from collections import defaultdict
 from datetime import date
 from math import ceil
 from pathlib import PureWindowsPath
+from uuid import uuid4
 
+from . import governance, notes as notelib, permissions, prazos, tasks as tasklib
 from .config import ROOT
+from .context import search_sections
 from .legal import CF, basis, clean, find_article, rank_articles, references, summary_text, verify
+from .llm import PROMPT_VERSION
 from .rules import live_rules
 from .store import today, normalize, tokens
 
@@ -35,7 +39,8 @@ PIECES = [("contestação", r"\bcontesta[çc][ãa]o\b"), ("réplica", r"\br[ée]
           ("agravo de instrumento", r"\bagravo\s+de\s+instrumento\b"),
           ("recurso de apelação", r"\brecurso\s+de\s+apela[çc][ãa]o\b|\bapela[çc][ãa]o\s+c[íi]vel\b"),
           ("embargos de declaração", r"\bembargos\s+de\s+declara[çc][ãa]o\b"),
-          ("decisão interlocutória", r"\bdecis[ãa]o\s+interlocut[óo]ria\b"), ("movimentação processual", r"^MOVIMENTOS$")]
+          ("decisão interlocutória", r"\bdecis[ãa]o\s+interlocut[óo]ria\b"), ("laudo pericial", r"\blaudo\s+pericial\b"), ("ata de audiência", r"\bata\s+de\s+audi[êe]ncia\b"),
+          ("movimentação processual", r"^MOVIMENTOS$")]
 CLASSES = ["Procedimento Comum Cível", "Ação de Cobrança", "Execução de Título Extrajudicial", "Ação Monitória",
            "Reclamação Trabalhista", "Mandado de Segurança", "Ação Civil Pública", "Embargos à Execução",
            "Ação de Indenização", "Ação Declaratória", "Ação de Despejo", "Busca e Apreensão", "Recuperação Judicial",
@@ -91,7 +96,29 @@ MODES = {
                      "Liste, numa lista numerada por prioridade, as providências para quem atua no processo: prazos "
                      "mencionados (sem calcular datas), citações a corrigir, provas e documentos a reunir e contratos "
                      "a revisar."),
+    "favor_cliente": ("Argumentos a favor de {cliente}",
+                      "Liste os argumentos que favorecem {cliente}: fatos alegados, dispositivos das fontes LEX que "
+                      "sustentam a pretensão ou a defesa e fragilidades das alegações de {adversario}. Para cada "
+                      "argumento, indique a fonte e o apoio que ela dá (forte, moderado ou fraco)."),
+    "favor_adversario": ("Argumentos a favor de {adversario}",
+                         "Liste os argumentos que favorecem {adversario}: fatos alegados, dispositivos das fontes LEX "
+                         "que sustentam essa posição e fragilidades das alegações de {cliente}. Para cada argumento, "
+                         "indique a fonte e o apoio que ela dá (forte, moderado ou fraco)."),
+    "responder": ("Resposta às teses sem resposta",
+                  "Liste as teses da parte contrária sem resposta (veja quadro_de_argumentos, status alegada) e, para "
+                  "cada uma, os fatos, provas e dispositivos das fontes que permitem rebatê-la. Depois, escreva um "
+                  "esqueleto de minuta com as seções DOS FATOS, DO DIREITO e DOS PEDIDOS, usando só as fontes. Marque "
+                  "com [COMPLETAR] o que faltar."),
+    "audiencia": ("Pauta de audiência",
+                  "Liste os fatos controvertidos (veja os pontos controvertidos das decisões), as perguntas a fazer às "
+                  "partes e às testemunhas e as provas a apresentar, com as fontes."),
 }
+# Limites da sala: trechos por peça, orçamento total de fontes e o resumo de uma peça.
+SECTION_CHARS = 3000
+DIGEST_CHARS = 24000
+DIGEST_TASK = "Resuma esta peça em até 150 palavras: quem apresenta, o que alega, o que pede e quais dispositivos cita."
+SCOPES = ("todas", "selecao", "desde_ultima_decisao")
+MODE_WORDS = {"responder": 600, "audiencia": 400}
 # Regras extras do prompt nas análises de processo: lei só pelo grafo (fontes LEX) ou pela própria peça.
 GUIDANCE = ("Nesta análise de processo, mencione leis, artigos e precedentes somente a partir das fontes LEX, que vêm "
             "do grafo do acervo normativo, ou da própria peça. Não cite dispositivo de memória. Quando a peça citar "
@@ -352,97 +379,817 @@ def read(name, payload):
     return text, None
 
 
-def attach(s, name, text, fmt, size, pages=None, actor="mariana", synthetic=False):
-    """Registra a peça como documento e o processo como nó `LegalCase` ligado ao grafo."""
+PIECE_TYPES = ("petição inicial", "contestação", "réplica", "decisão interlocutória", "sentença", "acórdão",
+               "recurso de apelação", "agravo de instrumento", "embargos de declaração", "laudo pericial",
+               "ata de audiência", "prova documental", "movimentação processual", "outra")
+SIDES = ("Polo ativo", "Polo passivo", "Juízo", "Perito", "Terceiro")
+CLIENT_SIDES = ("Polo ativo", "Polo passivo")
+JUDGE_PIECES = ("decisão interlocutória", "sentença", "acórdão")
+# Arestas de sala: recriadas a cada `refresh` a partir dos agregados.
+ROOM_EDGES = ("CASE_CITES_NORM", "CASE_CITES_PRECEDENT", "CASE_INVOLVES_PARTY", "CASE_RELATES_TO_CONTRACT")
+LEVEL_ORDER = {"alta": 0, "média": 1, "info": 2}
+
+
+def meta(doc):
+    return doc.get("metadata") or {}
+
+
+def default_side(piece):
+    """Polo ou órgão que apresenta a peça, pelo tipo. Sem autor definido, fica sem polo."""
+    if piece in AUTHOR:
+        return AUTHOR[piece]
+    if piece in JUDGE_PIECES:
+        return "Juízo"
+    if piece == "laudo pericial":
+        return "Perito"
+    return None
+
+
+def cnj_or_422(number):
+    main, _ = parse_cnj(number)
+    if not main:
+        raise UploadError(422, "Número CNJ inválido: use o formato NNNNNNN-DD.AAAA.J.TR.OOOO.")
+    if not main["valid"]:
+        raise UploadError(422, f"Número CNJ inválido: dígito verificador esperado {main['expected_check']}.")
+    return main
+
+
+def check_piece(piece, side, filed):
+    """Tipo, polo e data de protocolo da peça. Valor fora da lista, ou data futura, é recusado com 422."""
+    if piece is not None and piece not in PIECE_TYPES:
+        raise UploadError(422, f"Tipo de peça desconhecido: {piece}.")
+    if side is not None and side not in SIDES:
+        raise UploadError(422, f"Polo desconhecido: {side}.")
+    if filed is not None:
+        try:
+            when = date.fromisoformat(filed)
+        except ValueError as exc:
+            raise UploadError(422, "Data de protocolo inválida: use AAAA-MM-DD.") from exc
+        if when > date.fromisoformat(today()):
+            raise UploadError(422, "A data de protocolo não pode ser posterior à data de hoje.")
+    return piece, side, filed
+
+
+def client_or_422(side):
+    if side is not None and side not in CLIENT_SIDES:
+        raise UploadError(422, f"Lado do cliente desconhecido: {side}.")
+    return side
+
+
+def can_see(record, actor):
+    """Sala visível ao ator: quem está na equipe, ou perfil com `process:all`."""
+    return actor in record.get("members", []) or "process:all" in permissions.permissions(actor)
+
+
+def find_by_number(s, number):
+    """Compara só os dígitos: "1023456-79.2025.8.26.0100" e "10234567920258260100" são o mesmo processo."""
+    digits = re.sub(r"\D", "", number or "")
+    if not digits:
+        return None
+    return next((p for p in s.all("processes") if p.get("number") and re.sub(r"\D", "", p["number"]) == digits), None)
+
+
+def ordered(s, record):
+    """Peças dos autos na ordem do processo: data de protocolo (sem data, no fim) e, empatadas, a anexação."""
+    documents = [d for d in (s.get("documents", i) for i in record.get("documents", [])) if d]
+    return sorted(documents, key=lambda d: (meta(d).get("filed") or "9999-12-31", record["documents"].index(d["id"])))
+
+
+def digest_of(text):
     text = text.replace("\r\n", "\n").replace("\x00", "")[:MAX_CHARS]
-    digest = hashlib.sha256(text.encode()).hexdigest()[:10]
-    pid, doc = f"PROC-{digest}", f"DOC-PROC-{digest}"
-    sections = split(text, pages)
-    info = extract(text, sections)
-    checked = verify(s.corpus, sections)
-    number = info["number"]
-    title = " · ".join(x for x in ((info["piece"] or "Peça processual").capitalize(), number or name) if x)
-    s.ingest(doc, sections, content=text, method="extração", title=title[:255], source="upload",
-             type="Processo judicial", author=next((p["name"] for p in info["parties"]), "Não identificado"),
-             date=today(), start=None, end=None, status="anexado", version=1, authority=1,
-             metadata={"format": fmt, "bytes": size, "process": pid, "classification": "processo",
-                       "file": name, **({"synthetic": True} if synthetic else {})})
-    s.node(pid, "LegalCase", f"Processo {number}" if number else title, document=doc, number=number,
-           classe=info["classe"])
-    first = next(iter(sections))
-    s.edge(doc, pid, "DOCUMENT_SUPPORTS", doc, first, method="extração")
-    for item in checked["norms"]:
-        if s.norm(item["id"]):
-            s.edge(pid, item["id"], "CASE_CITES_NORM", doc, item["sections"][0], method="extração")
-    for item in checked["precedents"]:
-        if s.norm(item["id"]):
-            s.edge(pid, item["id"], "CASE_CITES_PRECEDENT", doc, item["sections"][0], method="extração")
+    return text, hashlib.sha256(text.encode()).hexdigest()[:10]
 
-    def where(value):
-        needle = normalize(value)
-        return next((k for k, v in sections.items() if needle in normalize(v)), first)
 
-    entities = [n for n in s.all("entities") if n["type"] in ("Supplier", "Organization")]
-    suppliers = []
-    for party in info["parties"]:
+def guard_duplicate(s, doc_id, process_id):
+    existing = s.get("documents", doc_id)
+    if not existing:
+        return
+    owner = meta(existing).get("process")
+    if owner == process_id:
+        raise UploadError(409, "Esta peça já está nos autos.")
+    raise UploadError(409, f"Esta peça já está na sala {owner}.")
+
+
+def section_with(sections, needle):
+    """Seção em que o texto aparece; sem achar, a primeira."""
+    target = normalize(needle)
+    return next((k for k, v in sections.items() if target in normalize(v)), next(iter(sections), None))
+
+
+def locate(s, doc_id, needle):
+    document = s.get("documents", doc_id)
+    return section_with(document["sections"], needle) if document else None
+
+
+def match_entities(parties, entities):
+    """Liga a parte a fornecedor ou órgão do grafo quando o nome aparece no texto."""
+    for party in parties:
         plain = normalize(party["name"])
         for node in entities:
             label = normalize(node["label"])
             key = label.split()[0] if node["type"] == "Organization" else label
             if len(key) >= 4 and re.search(rf"(?<![a-z0-9]){re.escape(key)}(?![a-z0-9])", plain):
                 party.update(entity=node["id"], entity_type=node["type"])
-                s.edge(pid, node["id"], "CASE_INVOLVES_PARTY", doc, where(party["name"]), method="extração")
-                if node["type"] == "Supplier":
-                    suppliers.append(node["id"])
                 break
-    links = {}
-    explicit = set(re.findall(r"\bCTR-\d{4}-\d{3}\b", text))
-    for contract in s.all("contracts"):
-        if contract["id"] in explicit:
-            links[contract["id"]] = ("Contrato citado na peça", "menção explícita")
-        elif contract["supplier"] in suppliers and contract["status"] == "em revisão":
-            links[contract["id"]] = (f"Contrato em revisão com {contract['supplier']}, parte no processo",
-                                     "parte em comum")
-    alerts = list(checked["alerts"])
-    if info["cnj"] and not info["cnj"]["valid"]:
-        alerts.insert(0, {"level": "alta", "kind": "cnj_invalido", "section": where(info["cnj"]["number"][:7]),
-                          "title": f"Número {info['cnj']['number']}: dígito verificador inválido",
-                          "detail": f"Pelo módulo 97 da Resolução CNJ 65/2008, o dígito esperado é "
-                                    f"{info['cnj']['expected_check']}. Confira o número antes de peticionar."})
-    for id, (_reason, method) in links.items():
-        s.edge(pid, id, "CASE_RELATES_TO_CONTRACT", doc, where(id) if id in explicit else first, method=method)
-        if method == "parte em comum":
-            alerts.append({"level": "média", "kind": "contrato_em_revisao", "contract": id,
-                           "title": f"{s.get('contracts', id)['supplier']} tem o contrato {id} em revisão",
-                           "detail": "As teses deste processo podem afetar a negociação em curso."})
-    record = s.put("processes", pid, document=doc, title=title, file=name, format=fmt, bytes=size,
-                   pages=len(pages) if pages else None, chars=len(text), sections=list(sections),
-                   date=today(), actor=actor, synthetic=synthetic, corpus=bool(s.corpus), **info,
-                   court=info["cnj"]["court"] if info["cnj"] else None,
-                   norms=checked["norms"], precedents=checked["precedents"], unresolved=checked["unresolved"],
-                   alerts=alerts, suppliers=list(dict.fromkeys(suppliers)), contracts=list(links),
-                   contract_links=[{"id": id, "reason": reason, "method": method}
-                                   for id, (reason, method) in links.items()])
-    s.audit("Processo anexado", pid, actor, f"{number or name} · {len(alerts)} alertas")
+    return parties
+
+
+def save(s, id, **changes):
+    current = s.get("processes", id)
+    return s.put("processes", id, **{**{k: v for k, v in current.items() if k != "id"}, **changes})
+
+
+# ---------------------------------------------------------------- ficha do processo (fase U1)
+
+AREAS = ("cível", "consumidor", "empresarial", "trabalhista", "tributário", "administrativo", "penal", "outra")
+PHASES = ("pré-processual", "postulatória", "saneamento", "instrutória", "decisória", "recursal",
+          "cumprimento de sentença", "execução", "encerrado")
+RISKS = ("provável", "possível", "remota")
+PROFILE_SOURCES = ("informado", "datajud")
+PARTY_SIDES = ("Polo ativo", "Polo passivo")
+MAX_PARTIES = 20
+MAX_CONTRACTS = 10
+MAX_SUBJECTS = 10
+PARTY_ID = re.compile(r"^PTY-[0-9a-f]{8}$")
+# Fase sugerida pelo tipo da última peça com data (só aparece na tela; nunca é aplicada sozinha).
+PHASE_HINTS = {"petição inicial": "postulatória", "contestação": "postulatória", "réplica": "postulatória",
+               "laudo pericial": "instrutória", "ata de audiência": "instrutória", "sentença": "decisória",
+               "recurso de apelação": "recursal", "agravo de instrumento": "recursal",
+               "embargos de declaração": "recursal", "acórdão": "recursal"}
+EMPTY_PROFILE = {"area": None, "phase": None, "court_unit": None, "classe": None, "subjects": [], "filed": None,
+                 "value": None, "objective": None, "objective_ai": True, "risk": None, "provision": None,
+                 "contracts": [], "owner": None, "no_deadline": False, "sources": {}}
+
+
+def auto_title(number, declared=()):
+    """Título automático: clientes × contrários, com as partes declaradas; sem elas, o número do processo."""
+    clients = [p["name"] for p in declared if p.get("client")]
+    adverse = [p["name"] for p in declared if not p.get("client")]
+    if clients and adverse:
+        return f"{' e '.join(clients)} × {' e '.join(adverse)}"
+    if clients or adverse:
+        return " e ".join(clients or adverse)
+    return f"Processo {number}" if number else "Processo sem número CNJ"
+
+
+def node_label(pid, number):
+    """Rótulo do nó no grafo. Nunca o título livre: ele pode trazer nomes de pessoas físicas."""
+    return f"Processo {number}" if number else f"Sala {pid[-6:]}"
+
+
+def valid_cpf(digits):
+    """Dígitos verificadores do CPF (módulo 11)."""
+    if len(digits) != 11 or len(set(digits)) == 1:
+        return False
+    for size in (9, 10):
+        total = sum(int(digits[i]) * (size + 1 - i) for i in range(size))
+        if int(digits[size]) != (total * 10 % 11) % 10:
+            return False
+    return True
+
+
+def valid_cnpj(digits):
+    """Dígitos verificadores do CNPJ (módulo 11, pesos da Receita Federal)."""
+    if len(digits) != 14 or len(set(digits)) == 1:
+        return False
+
+    def check(base, weights):
+        rest = sum(int(d) * w for d, w in zip(base, weights)) % 11
+        return "0" if rest < 2 else str(11 - rest)
+
+    return (check(digits[:12], (5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2)) == digits[12]
+            and check(digits[:13], (6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2)) == digits[13])
+
+
+def doc_or_422(value):
+    """CPF (11 dígitos) ou CNPJ (14) da parte, só dígitos, com o verificador conferido. Outro tamanho é recusado."""
+    if value is None or not str(value).strip():
+        return None
+    digits = re.sub(r"\D", "", str(value))
+    if len(digits) == 11:
+        if not valid_cpf(digits):
+            raise UploadError(422, "CPF com dígito verificador inválido.")
+    elif len(digits) == 14:
+        if not valid_cnpj(digits):
+            raise UploadError(422, "CNPJ com dígito verificador inválido.")
+    else:
+        raise UploadError(422, "Documento da parte: informe um CPF (11 dígitos) ou um CNPJ (14 dígitos).")
+    return digits
+
+
+def cnpj_mask(digits):
+    return f"{digits[:2]}.{digits[2:5]}.{digits[5:8]}/{digits[8:12]}-{digits[12:]}"
+
+
+def brl(amount):
+    """Valor em reais no formato pt-BR: R$ 1.250.000,00."""
+    text = f"{amount:,.2f}".replace(",", "§").replace(".", ",").replace("§", ".")
+    return f"R$ {text}"
+
+
+def br_date(iso):
+    """Data AAAA-MM-DD em dd/mm/aaaa; sem data, 'sem data'."""
+    return date.fromisoformat(iso).strftime("%d/%m/%Y") if iso else "sem data"
+
+
+def text_or_422(value, label, limit):
+    """Texto livre sem espaços extras; vazio vira None; acima do limite é recusado."""
+    if value is None:
+        return None
+    text = re.sub(r"\s+", " ", str(value)).strip()
+    if not text:
+        return None
+    if len(text) > limit:
+        raise UploadError(422, f"{label}: no máximo {limit} caracteres.")
+    return text
+
+
+def party_rows(items, client_side=None):
+    """Partes declaradas, validadas: nome, polo, documento, papel, advogado e a marca de cliente. Mantém o ID enviado
+    quando ele tem o formato PTY-<8 hexadecimais>; senão, cria um. Partes do cliente precisam estar num só polo, e
+    esse polo é o `client_side`, quando ele já está definido."""
+    if len(items) > MAX_PARTIES:
+        raise UploadError(422, f"Use no máximo {MAX_PARTIES} partes.")
+    rows, used = [], set()
+    for item in items:
+        name = text_or_422(item.get("name"), "Nome da parte", 160) or ""
+        if len(name) < 3:
+            raise UploadError(422, "Nome da parte: informe ao menos 3 caracteres.")
+        side = item.get("side")
+        if side not in PARTY_SIDES:
+            raise UploadError(422, "Polo da parte: use Polo ativo ou Polo passivo.")
+        pid = item.get("id")
+        if not (pid and PARTY_ID.match(pid)) or pid in used:
+            pid = "PTY-" + uuid4().hex[:8]
+        used.add(pid)
+        rows.append({"id": pid, "name": name, "side": side,
+                     "role": text_or_422(item.get("role"), "Papel da parte", 40),
+                     "doc": doc_or_422(item.get("doc")), "client": bool(item.get("client")),
+                     "counsel": text_or_422(item.get("counsel"), "Advogado", 160)})
+    clients = {r["side"] for r in rows if r["client"]}
+    if len(clients) > 1:
+        raise UploadError(422, "As partes do cliente precisam estar no mesmo polo.")
+    if clients and client_side and client_side not in clients:
+        raise UploadError(422, "A parte cliente precisa estar no polo do cliente.")
+    return rows
+
+
+def validate_profile(s, record, p):
+    """Regras da ficha, depois da mescla: listas, datas, valores, contratos existentes e responsável da equipe."""
+    if p["area"] is not None and p["area"] not in AREAS:
+        raise UploadError(422, "Área do direito desconhecida.")
+    if p["phase"] is not None and p["phase"] not in PHASES:
+        raise UploadError(422, "Fase processual desconhecida.")
+    if p["risk"] is not None and p["risk"] not in RISKS:
+        raise UploadError(422, "Classificação de risco: use provável, possível ou remota.")
+    p["court_unit"] = text_or_422(p["court_unit"], "Vara ou órgão julgador", 160)
+    p["classe"] = text_or_422(p["classe"], "Classe", 120)
+    p["objective"] = text_or_422(p["objective"], "Objetivo do cliente", 1000)
+    p["owner"] = text_or_422(p["owner"], "Responsável", 60)
+    p["subjects"] = [item for item in (text_or_422(a, "Assunto", 120) for a in (p["subjects"] or [])) if item]
+    if len(p["subjects"]) > MAX_SUBJECTS:
+        raise UploadError(422, f"Use no máximo {MAX_SUBJECTS} assuntos.")
+    if p["filed"] is not None:
+        try:
+            when = date.fromisoformat(p["filed"])
+        except ValueError as exc:
+            raise UploadError(422, "Data de distribuição inválida: use AAAA-MM-DD.") from exc
+        if when > date.fromisoformat(today()):
+            raise UploadError(422, "A data de distribuição não pode ser posterior à data de hoje.")
+    for key in ("value", "provision"):
+        if p[key] is not None:
+            p[key] = float(p[key])
+            if p[key] < 0:
+                raise UploadError(422, "Valores da ficha não podem ser negativos.")
+    if p["provision"] is not None and p["risk"] is None:
+        raise UploadError(422, "Valor provisionado exige a classificação de risco.")
+    contracts = list(dict.fromkeys(p["contracts"] or []))
+    if len(contracts) > MAX_CONTRACTS:
+        raise UploadError(422, f"Use no máximo {MAX_CONTRACTS} contratos.")
+    for cid in contracts:
+        if not s.get("contracts", cid):
+            raise UploadError(422, f"Contrato não encontrado: {cid}.")
+    p["contracts"] = contracts
+    if p["owner"] is not None and p["owner"] not in (record.get("members") or []):
+        raise UploadError(422, "O responsável precisa ser da equipe da sala.")
+    p["objective_ai"] = bool(p["objective_ai"])
+    p["no_deadline"] = bool(p["no_deadline"])
+
+
+def profile_merge(s, record, changes):
+    """Mescla `changes` na ficha e valida a ficha inteira. Campo enviado como None é limpo. Origem `datajud` não troca
+    campo que a equipe já informou. Devolve a ficha nova, com todos os campos."""
+    current = {**EMPTY_PROFILE, **(record.get("profile") or {})}
+    merged = {**current, "contracts": list(current["contracts"]), "subjects": list(current["subjects"])}
+    sources = dict(current.get("sources") or {})
+    incoming = dict(changes)
+    origins = incoming.pop("sources", None) or {}
+    for key, value in incoming.items():
+        if key not in EMPTY_PROFILE or key == "sources":
+            raise UploadError(422, f"Campo de ficha desconhecido: {key}.")
+        origin = origins.get(key, "informado")
+        if origin not in PROFILE_SOURCES:
+            raise UploadError(422, "Origem da ficha: use informado ou datajud.")
+        if origin == "datajud" and sources.get(key) == "informado" and current.get(key) not in (None, [], ""):
+            continue  # dado automático não sobrescreve o que a equipe informou
+        merged[key] = value
+        if key in ("objective_ai", "no_deadline"):
+            continue
+        if value in (None, [], ""):
+            sources.pop(key, None)
+        else:
+            sources[key] = origin
+    merged["sources"] = sources
+    validate_profile(s, record, merged)
+    return merged
+
+
+def set_parties(s, record, items, actor="mariana"):
+    """Substitui as partes declaradas, valida as marcas de cliente e recalcula a sala."""
+    rows = party_rows(items, (record.get("client") or {}).get("side"))
+    client = dict(record.get("client") or {"side": None, "party": None})
+    clients = [r["side"] for r in rows if r["client"]]
+    if clients and not client.get("side"):
+        client["side"] = clients[0]
+    save(s, record["id"], declared_parties=rows, client=client)
+    s.audit("Partes da sala alteradas", record["id"], actor, ", ".join(r["name"] for r in rows) or "nenhuma")
+    return refresh(s, record["id"])
+
+
+def mask_names(record):
+    """Nomes que a IA não pode receber: pessoas físicas das partes e os advogados, sem o número da OAB."""
+    names = governance.personal_names(record.get("parties"))
+    for party in record.get("parties") or []:
+        counsel = re.split(r"\bOAB\b|[/,(]|\d", party.get("counsel") or "", maxsplit=1)[0].strip()
+        if len(counsel) >= 3:
+            names.append(counsel)
+    return names
+
+
+def ai_parties(record):
+    """Partes como a IA vê: nome, polo, papel e CNPJ. CPF, documento e advogado não saem do servidor."""
+    return [{"name": p["name"], "side": p["side"], "role": p.get("role"), "cnpj": p.get("cnpj")}
+            for p in record.get("parties") or []]
+
+
+def declared_entry(item):
+    """Parte declarada no agregado da sala: aparece mesmo sem peça, com a origem `informado`."""
+    doc = item.get("doc")
+    return {"id": item["id"], "name": item["name"], "side": item["side"], "role": item.get("role"),
+            "client": bool(item.get("client")), "counsel": item.get("counsel"),
+            "cpf": doc if doc and len(doc) == 11 else None,
+            "cnpj": cnpj_mask(doc) if doc and len(doc) == 14 else None,
+            "documents": [], "sources": ["informado"]}
+
+
+def declared_match(party, declared):
+    """Parte declarada que é a mesma parte da peça: mesmo nome normalizado ou mesmo CNPJ."""
+    key = normalize(party["name"])
+    cnpj = re.sub(r"\D", "", party.get("cnpj") or "")
+    for item in declared:
+        if normalize(item["name"]) == key or (len(cnpj) == 14 and item.get("doc") == cnpj):
+            return item
+    return None
+
+
+def value_of(profile, pieces):
+    """Valor da causa: o informado prevalece; sem ele, o da peça mais recente que o tiver, com o ID da peça."""
+    if profile.get("value") is not None:
+        origin = (profile.get("sources") or {}).get("value", "informado")
+        return {"amount": profile["value"], "text": brl(profile["value"]), "source": origin}
+    found = next(((doc_id, ext["value"]) for doc_id, _, ext in reversed(pieces) if ext.get("value")), None)
+    return {**found[1], "source": found[0]} if found else None
+
+
+def phase_hint(s, record, profile):
+    """Fase sugerida pela última peça com data. Decisão interlocutória só sugere saneamento com a palavra no texto."""
+    dated = [d for d in ordered(s, record) if meta(d).get("filed")]
+    if not dated:
+        return None
+    last = dated[-1]
+    piece = meta(last).get("piece")
+    if piece == "decisão interlocutória":
+        text = normalize(last.get("content") or "")
+        phase = "saneamento" if "saneador" in text or "saneamento" in text else None
+    else:
+        phase = PHASE_HINTS.get(piece)
+    if not phase or phase == profile.get("phase"):
+        return None
+    return {"phase": phase, "reason": f"Última peça: {piece} · {br_date(meta(last)['filed'])}"}
+
+
+def situation(s, record):
+    """Situação da sala para a faixa do topo. Calculada sem IA, só com o que está gravado."""
+    from . import arguments as argslib  # local: arguments importa este módulo
+    profile = {**EMPTY_PROFILE, **(record.get("profile") or {})}
+    reference = date.fromisoformat(today())
+    open_tasks = [t for t in tasklib.tasks_of(s, record) if t.get("status") == "aberta" and t.get("due")]
+    nxt = open_tasks[0] if open_tasks else None
+    past = [e for e in record.get("timeline", []) if e["date"] <= today()]
+    last = past[-1] if past else None
+    board = argslib.board(s, record)
+    theses = None
+    if board["client"]:
+        columns = board["columns"]
+        theses = {key: len(columns[key]) for key in ("favor", "contra", "sem_resposta", "em_disputa")}
+    proposed = sum(1 for t in s.all("case_tasks") if t.get("process") == record["id"] and t.get("status") == "proposta")
+    return {
+        "phase": profile.get("phase"),
+        "phase_hint": phase_hint(s, record, profile),
+        "next_task": {"id": nxt["id"], "title": nxt["title"], "due": nxt["due"], "overdue": nxt["overdue"],
+                      "soon": nxt["soon"], "business_days": prazos.business_days_between(
+                          reference, date.fromisoformat(nxt["due"]), record.get("court"))} if nxt else None,
+        "last_event": {"date": last["date"], "text": last["text"], "source": last["source"],
+                       "document": last.get("document")} if last else None,
+        "theses": theses,
+        "proposals": {"tasks": proposed, "arguments": len(board["proposals"])},
+    }
+
+
+def readiness(s, record, situated):
+    """Checklist da sala, nesta ordem. Feito quando o dado existe; sem IA."""
+    profile = {**EMPTY_PROFILE, **(record.get("profile") or {})}
+    cnj = record.get("cnj")
+    side = (record.get("client") or {}).get("side")
+    parties = record.get("parties") or []
+    docs = ordered(s, record)
+    items = [
+        ("number", "Número CNJ válido", bool(cnj and cnj.get("valid")) or profile.get("phase") == "pré-processual"),
+        ("client", "Cliente definido", bool(side) and any(p.get("client") for p in parties)),
+        ("adverse", "Parte contrária identificada", bool(side) and any(p["side"] != side for p in parties)),
+        ("pieces", "Peças nos autos", bool(docs)),
+        ("reviewed", "Peças conferidas", bool(docs) and all(meta(d).get("reviewed") for d in docs)),
+        ("phase", "Fase atual definida", bool(profile.get("phase"))),
+        ("objective", "Objetivo do cliente registrado", bool(profile.get("objective"))),
+        ("deadline", "Prazo em curso cadastrado", situated["next_task"] is not None or bool(profile.get("no_deadline"))),
+        ("owner", "Responsável definido", bool(profile.get("owner"))),
+    ]
+    return {"done": sum(done for _, _, done in items), "total": len(items),
+            "items": [{"key": key, "label": label, "done": done} for key, label, done in items]}
+
+
+def create(s, actor, number=None, title=None, client_side=None, client_party=None, secret=False, synthetic=False,
+           parties=None, profile=None, members=None):
+    """Cria a sala. Com número CNJ, o ID é PROC-<20 dígitos do CNJ>; sem número, PROC-<12 hexadecimais>. Partes e ficha
+    entram validadas. Sem `parties`, `client_party` vira a parte cliente, no polo `client_side` (ou Polo ativo)."""
+    cnj = cnj_or_422(number) if number else None
+    if cnj and (found := find_by_number(s, cnj["number"])):
+        raise UploadError(409, f"Já existe uma sala para este processo: {found['id']}")
+    pid = "PROC-" + re.sub(r"\D", "", cnj["number"]) if cnj else "PROC-" + uuid4().hex[:12]
+    side = client_or_422(client_side or None)
+    if parties is None and (client_party or "").strip():
+        parties = [{"name": client_party.strip(), "side": side or "Polo ativo", "client": True}]
+        side = side or "Polo ativo"
+    rows = party_rows(parties or [], side)
+    if side is None and any(r["client"] for r in rows):
+        side = next(r["side"] for r in rows if r["client"])
+    title = (title or "").strip()[:160] or None
+    number_value = cnj["number"] if cnj else None
+    s.node(pid, "LegalCase", node_label(pid, number_value), number=number_value)
+    record = s.put("processes", pid, number=number_value, number_manual=bool(cnj), cnj=cnj,
+                   numbers=[cnj] if cnj else [], court=cnj["court"] if cnj else None, classe=None,
+                   value=None, title=title or auto_title(number_value, rows), title_auto=title is None,
+                   client={"side": side, "party": None}, secret=bool(secret),
+                   members=list(dict.fromkeys([actor, *(members or [])])), documents=[], parties=[],
+                   declared_parties=rows, profile=dict(EMPTY_PROFILE), norms=[], precedents=[], unresolved=[],
+                   alerts=[], timeline=[], deadlines=[], requests=[], suppliers=[], contracts=[], contract_links=[],
+                   consistency_outdated=False, date=today(), updated=today(), actor=actor,
+                   synthetic=bool(synthetic), corpus=bool(s.corpus))
+    record = save(s, pid, profile=profile_merge(s, record, profile or {}))
+    record = refresh(s, pid)
+    s.audit("Sala criada", pid, actor, record["title"])
     return record
 
 
+def add_document(s, process_id, name, text, fmt, size, pages=None, actor="mariana", piece=None, side=None,
+                 filed=None, synthetic=False):
+    """Lê a peça, confere citações e partes, grava o documento e recalcula a sala. Devolve (sala, peça)."""
+    piece, side, filed = check_piece(piece, side, filed)
+    text, digest = digest_of(text)
+    doc_id = f"DOC-PROC-{digest}"
+    guard_duplicate(s, doc_id, process_id)
+    room = s.get("processes", process_id)
+    sections = split(text, pages)
+    info = extract(text, sections)
+    checked = verify(s.corpus, sections)
+    kind = piece or info["piece"] or "outra"
+    # Conferida: tipo, polo e data foram informados por uma pessoa, não detectados.
+    reviewed = piece is not None and side is not None and filed is not None
+    side = side if side is not None else default_side(kind)
+    first = next(iter(sections))
+    parties = match_entities(info["parties"], [n for n in s.all("entities") if n["type"] in ("Supplier", "Organization")])
+    alerts = list(checked["alerts"])
+    main = info["cnj"]
+    if main and not main["valid"]:
+        alerts.insert(0, {"level": "alta", "kind": "cnj_invalido", "section": section_with(sections, main["number"][:7]),
+                          "title": f"Número {main['number']}: dígito verificador inválido",
+                          "detail": f"Pelo módulo 97 da Resolução CNJ 65/2008, o dígito esperado é "
+                                    f"{main['expected_check']}. Confira o número antes de peticionar."})
+    if main and main["valid"] and room.get("number") and \
+            re.sub(r"\D", "", main["number"]) != re.sub(r"\D", "", room["number"]):
+        alerts.insert(0, {"level": "alta", "kind": "cnj_divergente", "section": section_with(sections, main["number"]),
+                          "title": "Peça com número de processo diferente da sala",
+                          "detail": f"A peça traz o número {main['number']}; a sala é {room['number']}."})
+    extraction = {"number": info["number"], "cnj": main, "numbers": info["numbers"], "piece": kind,
+                  "classe": info["classe"], "parties": parties, "value": info["value"], "timeline": info["timeline"],
+                  "deadlines": info["deadlines"], "requests": info["requests"], "norms": checked["norms"],
+                  "precedents": checked["precedents"], "unresolved": checked["unresolved"], "alerts": alerts,
+                  "contracts_cited": sorted(set(re.findall(r"\bCTR-\d{4}-\d{3}\b", text)))}
+    title = " · ".join(x for x in (kind.capitalize(), info["number"] or name) if x)
+    s.ingest(doc_id, sections, content=text, method="extração", title=title[:255], source="upload",
+             type="Processo judicial", author=next((p["name"] for p in parties), "Não identificado"),
+             date=today(), start=None, end=None, status="anexado", version=1, authority=1,
+             metadata={"format": fmt, "bytes": size, "file": name, "process": process_id, "classification": "processo",
+                       "piece": kind, "side": side, "filed": filed, "reviewed": reviewed,
+                       "pages": len(pages) if pages else None,
+                       "chars": len(text), "extraction": extraction, **({"synthetic": True} if synthetic else {})})
+    s.edge(process_id, doc_id, "CASE_HAS_DOCUMENT", doc_id, first, method="extração")
+    save(s, process_id, documents=list(dict.fromkeys([*room.get("documents", []), doc_id])))
+    record = refresh(s, process_id)
+    s.audit("Peça anexada", doc_id, actor, f"{kind} · {len(alerts)} alertas")
+    return record, s.get("documents", doc_id)
+
+
+def attach(s, name, text, fmt, size, pages=None, actor="mariana", synthetic=False, piece=None, side=None, filed=None):
+    """Anexa a peça à sala do mesmo número CNJ ou cria a sala. Devolve (sala, peça, matched)."""
+    text, digest = digest_of(text)
+    main = parse_cnj(text)[0]
+    valid = main if main and main["valid"] else None
+    room = find_by_number(s, valid["number"]) if valid else None
+    guard_duplicate(s, f"DOC-PROC-{digest}", room["id"] if room else None)
+    if room and not can_see(room, actor):
+        raise UploadError(409, "Já existe uma sala para este processo. Peça à equipe o acesso.")
+    matched = room is not None
+    if room is None:
+        room = create(s, actor, number=valid["number"] if valid else None, synthetic=synthetic)
+    record, doc = add_document(s, room["id"], name, text, fmt, size, pages, actor, piece, side, filed, synthetic)
+    return record, doc, matched
+
+
+def refresh(s, process_id, changed=True):
+    """Recalcula os agregados da sala a partir de `metadata.extraction` de cada peça e da ficha, e refaz as arestas
+    de sala. Partes declaradas entram primeiro e nunca têm nome, polo ou papel trocados por dado extraído; o que a
+    peça traz só acrescenta a origem. `changed=False` só na migração e na edição da ficha, para não marcar a
+    consistência como desatualizada."""
+    record = s.get("processes", process_id)
+    docs = ordered(s, record)
+    pieces = [(d["id"], meta(d), meta(d).get("extraction") or {}) for d in docs]
+    number, cnj, numbers, court = record.get("number"), record.get("cnj"), record.get("numbers") or [], record.get("court")
+    if not record.get("number_manual"):
+        found = next((ext for _, _, ext in pieces if ext.get("cnj") and ext["cnj"]["valid"]), None)
+        number, cnj, numbers = (found["cnj"]["number"], found["cnj"], found["numbers"]) if found else (None, None, [])
+        court = cnj["court"] if cnj else None
+    declared = record.get("declared_parties") or []
+    profile = {**EMPTY_PROFILE, **(record.get("profile") or {})}
+    classe = profile.get("classe") or next((ext["classe"] for _, _, ext in pieces if ext.get("classe")), None)
+    value = value_of(profile, pieces)
+    title = auto_title(number, declared) if record.get("title_auto") else record.get("title")
+
+    # Partes: as declaradas primeiro (origem "informado"), depois as extraídas que não casam com nenhuma.
+    alerts = {}
+    merged = {("decl", item["id"]): declared_entry(item) for item in declared}
+    match_entities(list(merged.values()), [n for n in s.all("entities") if n["type"] in ("Supplier", "Organization")])
+    for doc_id, doc_meta, ext in pieces:
+        for party in ext.get("parties", []):
+            item = declared_match(party, declared)
+            if item:
+                entry = merged[("decl", item["id"])]
+                if doc_id not in entry["documents"]:
+                    entry["documents"].append(doc_id)
+                    entry["sources"].append(doc_id)
+                for field in ("cnpj", "entity", "entity_type"):
+                    if not entry.get(field) and party.get(field):
+                        entry[field] = party[field]
+                if party["side"] != item["side"]:
+                    title_text = (f"{item['name']} aparece no {party['side']} na peça "
+                                  f"{doc_meta.get('piece') or 'outra'} · {br_date(doc_meta.get('filed'))}")
+                    alert = alerts.setdefault(("polo_divergente", title_text), {
+                        "level": "média", "kind": "polo_divergente", "title": title_text,
+                        "detail": f"Na ficha, a parte está no {item['side']}. Confira a ficha ou a peça.",
+                        "documents": []})
+                    if doc_id not in alert["documents"]:
+                        alert["documents"].append(doc_id)
+                continue
+            entry = merged.setdefault(("ext", normalize(party["name"])), {**party, "documents": [], "sources": []})
+            if doc_id not in entry["documents"]:
+                entry["documents"].append(doc_id)
+                entry["sources"].append(doc_id)
+            for field in ("cnpj", "entity", "entity_type"):
+                if not entry.get(field) and party.get(field):
+                    entry[field] = party[field]
+    parties = list(merged.values())
+    norms = merge_items(pieces, "norms", lambda item: item["id"])
+    precedents = merge_items(pieces, "precedents", lambda item: item.get("id") or "texto:" + normalize(item["text"]))
+    unresolved = [{**item, "document": doc_id} for doc_id, _, ext in pieces for item in ext.get("unresolved", [])]
+    deadlines = [{**item, "document": doc_id} for doc_id, _, ext in pieces for item in ext.get("deadlines", [])]
+    requests = [{"text": text, "document": doc_id} for doc_id, _, ext in pieces for text in ext.get("requests", [])]
+
+    # Alertas: os da sincronização com o DataJud são recalculados pela consulta, não pelas peças.
+    for doc_id, _, ext in pieces:
+        for alert in ext.get("alerts", []):
+            entry = alerts.setdefault((alert["kind"], alert["title"]), {**alert, "documents": []})
+            if doc_id not in entry["documents"]:
+                entry["documents"].append(doc_id)
+    datajud_alerts = [{"documents": [], **a} for a in record.get("alerts", []) if a.get("kind") == "movimentação_nova"]
+
+    suppliers = list(dict.fromkeys(p["entity"] for p in parties if p.get("entity_type") == "Supplier"))
+    # Contrato informado pela equipe prevalece sobre a ligação automática do mesmo contrato.
+    links = {}
+    for cid in profile.get("contracts") or []:
+        if s.get("contracts", cid):
+            links[cid] = {"id": cid, "reason": "Contrato informado na ficha", "method": "informado pela equipe",
+                          "document": None}
+    for doc_id, _, ext in pieces:
+        for cid in ext.get("contracts_cited", []):
+            if cid not in links and s.get("contracts", cid):
+                links[cid] = {"id": cid, "reason": "Contrato citado na peça", "method": "menção explícita",
+                              "document": doc_id}
+    for contract in s.all("contracts"):
+        supplier = contract["supplier"]
+        if contract["id"] in links or supplier not in suppliers or contract["status"] != "em revisão":
+            continue
+        holders = [doc for p in parties if p.get("entity") == supplier for doc in p["documents"]]
+        links[contract["id"]] = {"id": contract["id"], "reason": f"Contrato em revisão com {supplier}, parte no processo",
+                                 "method": "parte em comum", "document": holders[0] if holders else None}
+        title_text = f"{supplier} tem o contrato {contract['id']} em revisão"
+        alerts[("contrato_em_revisao", title_text)] = {
+            "level": "média", "kind": "contrato_em_revisao", "contract": contract["id"], "title": title_text,
+            "detail": "As teses deste processo podem afetar a negociação em curso.", "documents": list(dict.fromkeys(holders))}
+
+    events = [{"date": e["date"], "text": e["text"], "document": doc_id, "source": "peça"}
+              for doc_id, _, ext in pieces for e in ext.get("timeline", [])]
+    events += [{"date": m["filed"], "text": f"Protocolo: {m['piece']}", "document": doc_id, "source": "protocolo"}
+               for doc_id, m, _ in pieces if m.get("filed")]
+    events += [{"date": move["data"][:10], "text": move["nome"], "document": None, "source": "datajud"}
+               for move in record.get("movements", []) if move.get("data")]
+    timeline, seen = [], set()
+    for event in sorted(events, key=lambda e: e["date"]):
+        if (event["date"], event["text"]) not in seen:
+            seen.add((event["date"], event["text"]))
+            timeline.append(event)
+
+    for edge in s.all("relationships"):
+        if edge["source"] == process_id and edge["type"] in ROOM_EDGES:
+            s.drop("relationships", edge["id"])
+    for item in norms:
+        if item["places"] and s.norm(item["id"]):
+            place = item["places"][0]
+            s.edge(process_id, item["id"], "CASE_CITES_NORM", place["document"], place["section"], method="extração")
+    for item in precedents:
+        if item.get("id") and item["places"] and s.norm(item["id"]):
+            place = item["places"][0]
+            s.edge(process_id, item["id"], "CASE_CITES_PRECEDENT", place["document"], place["section"], method="extração")
+    for party in parties:
+        if party.get("entity"):
+            doc_id = party["documents"][0] if party["documents"] else None
+            s.edge(process_id, party["entity"], "CASE_INVOLVES_PARTY", doc_id,
+                   locate(s, doc_id, party["name"]) if doc_id else None, method="extração")
+    for link in links.values():
+        section = locate(s, link["document"], link["id"]) if link["document"] and link["method"] == "menção explícita" else None
+        s.edge(process_id, link["id"], "CASE_RELATES_TO_CONTRACT", link["document"], section, method=link["method"])
+
+    # Cliente: o polo segue a primeira parte cliente quando ainda não há polo; o nome deriva das partes declaradas.
+    client = dict(record.get("client") or {"side": None, "party": None})
+    clients = [p for p in declared if p.get("client")]
+    if clients and not client.get("side"):
+        client["side"] = clients[0]["side"]
+    client["party"] = " e ".join(p["name"] for p in clients) or None
+
+    label = node_label(process_id, number)
+    s.node(process_id, "LegalCase", label, number=number, classe=classe)
+    outdated = bool(record.get("consistency")) if changed else bool(record.get("consistency_outdated"))
+    record = save(s, process_id, number=number, cnj=cnj, numbers=numbers, court=court, classe=classe, value=value,
+                  title=title, client=client, parties=parties, norms=norms, precedents=precedents,
+                  unresolved=unresolved,
+                  alerts=sorted([*datajud_alerts, *alerts.values()], key=lambda a: LEVEL_ORDER.get(a["level"], 3)),
+                  timeline=timeline[:200], deadlines=deadlines, requests=requests, suppliers=suppliers,
+                  contracts=list(links), contract_links=[{"id": link["id"], "reason": link["reason"], "method": link["method"]}
+                                                         for link in links.values()],
+                  synthetic=bool(record.get("synthetic") or any(meta(d).get("synthetic") for d in docs)),
+                  corpus=bool(s.corpus), updated=today(), consistency_outdated=outdated)
+    # Prazos das decisões (peças de juízo) viram propostas de tarefa; idempotente.
+    tasklib.suggest(s, record)
+    return record
+
+
+def merge_items(pieces, field, key):
+    """Itens de todas as peças sem repetição pela chave. Cada item guarda as peças e os lugares (seção) onde aparece."""
+    merged = {}
+    for doc_id, _, ext in pieces:
+        for item in ext.get(field, []):
+            entry = merged.setdefault(key(item), {**item, "documents": [], "places": []})
+            if doc_id not in entry["documents"]:
+                entry["documents"].append(doc_id)
+            for section in item.get("sections") or []:
+                place = {"document": doc_id, "section": section}
+                if place not in entry["places"]:
+                    entry["places"].append(place)
+    return list(merged.values())
+
+
+def update_piece(s, process_id, doc_id, changes, actor="mariana"):
+    """Corrige tipo, polo ou data de protocolo. Só os campos enviados mudam; `None` limpa o campo."""
+    doc = s.get("documents", doc_id)
+    current = meta(doc)
+    piece = changes.get("piece", current.get("piece"))
+    side = changes.get("side", current.get("side"))
+    filed = changes.get("filed", current.get("filed"))
+    piece, side, filed = check_piece(piece, side, filed)
+    # Todo PATCH confere a peça; só `reviewed: false` a deixa pendente.
+    reviewed = changes.get("reviewed") is not False
+    s.put("documents", doc_id, **{**{k: v for k, v in doc.items() if k != "id"},
+                                  "metadata": {**current, "piece": piece or "outra", "side": side, "filed": filed,
+                                               "reviewed": reviewed}})
+    s.audit("Peça atualizada", doc_id, actor, f"{piece or 'outra'} · {side or 'sem polo'} · {filed or 'sem data'}")
+    return refresh(s, process_id)
+
+
+def remove_document(s, process_id, doc_id, actor="mariana"):
+    """Tira uma peça da sala e recalcula. Peça citada em decisão, exceção, aprovação ou versão contratual não sai."""
+    if s.referenced(doc_id):
+        raise UploadError(409, "Documento citado em decisão, exceção, aprovação ou versão contratual. Não pode ser removido.")
+    record = s.get("processes", process_id)
+    doc = s.get("documents", doc_id)
+    s.drop_document(doc_id)
+    save(s, process_id, documents=[d for d in record.get("documents", []) if d != doc_id])
+    s.audit("Peça removida", doc_id, actor, doc["title"] if doc else doc_id)
+    return refresh(s, process_id)
+
+
 def detach(s, record, actor="mariana"):
-    """Remove o processo, a peça que o originou e as relações de ambos. As normas do acervo são mantidas."""
+    """Remove a sala, todas as peças e as relações delas. As normas do acervo são mantidas."""
     pid = record["id"]
+    for doc_id in record.get("documents", []):
+        if s.get("documents", doc_id):
+            s.drop_document(doc_id)
     for edge in s.all("relationships"):
         if pid in (edge["source"], edge["target"]):
             s.drop("relationships", edge["id"])
     s.drop("entities", pid)
     s.drop("processes", pid)
-    s.drop_document(record["document"])
     s.audit("Processo removido", pid, actor, record.get("number") or record["title"])
+
+
+def case_documents(s, record):
+    """Uma linha por peça, na ordem dos autos, para a lista de peças da sala. `summary` é o resumo por IA só quando
+    ele foi feito sobre o texto atual da peça; resumo de versão antiga não aparece."""
+    alerts = record.get("alerts", [])
+    rows = []
+    for doc in ordered(s, record):
+        digest = s.get("digests", f"{doc['id']}:{PROMPT_VERSION}")
+        current = digest if digest and digest["hash"] == doc["hash"] else None
+        rows.append({"id": doc["id"], "title": doc["title"], "piece": meta(doc).get("piece"),
+                     "side": meta(doc).get("side"), "filed": meta(doc).get("filed"), "format": meta(doc).get("format"),
+                     "pages": meta(doc).get("pages"), "chars": meta(doc).get("chars"),
+                     "alerts": sum(doc["id"] in a.get("documents", []) for a in alerts),
+                     "synthetic": bool(meta(doc).get("synthetic")), "reviewed": bool(meta(doc).get("reviewed")),
+                     "summary": {"answer": current["answer"], "date": current["date"]} if current else None})
+    return rows
+
+
+def migrate(s):
+    """Converte registro de peça única (campo `document`) em sala. Idempotente: registros já convertidos ficam."""
+    for record in s.all("processes"):
+        if "documents" in record:
+            continue
+        pid, doc_id = record["id"], record.get("document")
+        doc = s.get("documents", doc_id) if doc_id else None
+        documents = []
+        if doc:
+            piece = record.get("piece") or "outra"
+            extraction = {"number": record.get("number"), "cnj": record.get("cnj"), "numbers": record.get("numbers", []),
+                          "piece": piece, "classe": record.get("classe"), "parties": record.get("parties", []),
+                          "value": record.get("value"), "timeline": record.get("timeline", []),
+                          "deadlines": record.get("deadlines", []), "requests": record.get("requests", []),
+                          "norms": record.get("norms", []), "precedents": record.get("precedents", []),
+                          "unresolved": record.get("unresolved", []),
+                          "alerts": [a for a in record.get("alerts", [])
+                                     if a.get("kind") not in ("movimentação_nova", "contrato_em_revisao")],
+                          "contracts_cited": [link["id"] for link in record.get("contract_links", [])
+                                              if link.get("method") == "menção explícita"]}
+            metadata = {**meta(doc), "process": pid, "classification": "processo", "piece": piece,
+                        "side": default_side(piece), "filed": None, "pages": record.get("pages"),
+                        "chars": record.get("chars"), "format": meta(doc).get("format") or record.get("format"),
+                        "file": meta(doc).get("file") or record.get("file"), "extraction": extraction}
+            s.put("documents", doc_id, **{**{k: v for k, v in doc.items() if k != "id"}, "metadata": metadata})
+            s.drop("relationships", f"{doc_id}/DOCUMENT_SUPPORTS/{pid}")
+            documents = [doc_id]
+        save(s, pid, documents=documents, title_auto=False, number_manual=bool(record.get("number")),
+             client={"side": None, "party": None}, secret=False,
+             members=sorted(role for role, items in permissions.DEFAULT.items() if "process:write" in items))
+        refresh(s, pid, changed=False)
+        if doc:
+            s.edge(pid, doc_id, "CASE_HAS_DOCUMENT", doc_id, method="extração")
 
 
 def summary(p):
     levels = [a["level"] for a in p.get("alerts", [])]
-    return {**{k: p.get(k) for k in ("id", "title", "number", "classe", "piece", "court", "value", "parties",
-                                     "contracts", "suppliers", "document", "date", "synthetic")},
+    return {**{k: p.get(k) for k in ("id", "title", "number", "classe", "court", "value", "parties",
+                                     "contracts", "suppliers", "date", "updated", "synthetic", "secret", "client",
+                                     "consistency_outdated")},
+            "phase": (p.get("profile") or {}).get("phase"),
+            "court_unit": (p.get("profile") or {}).get("court_unit"),
+            "documents": len(p.get("documents", [])),
             "valid": bool(p.get("cnj") and p["cnj"]["valid"]),
             "alerts": {"alta": levels.count("alta"), "média": levels.count("média"), "info": levels.count("info")}}
 
@@ -572,7 +1319,7 @@ def unverified(s, record, answer, documents):
     allowed = {(r["id"], r["section"]) for r in refs} | {(n["id"], a["label"]) for n in record["norms"]
                                                           for a in n["articles"]}
     known = {r["id"] for r in refs} | {n["id"] for n in record["norms"]}
-    piece = s.get("documents", record["document"])["content"]
+    piece = "\n".join(s.get("documents", doc_id)["content"] for doc_id in record.get("documents", []))
 
     def key(text):
         # "Súmula nº 54 do STJ" e "súmula 54" contam como o mesmo precedente.
@@ -595,26 +1342,155 @@ def unverified(s, record, answer, documents):
     return list(dict.fromkeys(out))
 
 
-def analysis_sources(s, record, mode):
-    """Fontes para a análise: a peça, as leis achadas pelo grafo (`case_law`) e, no modo de contratos,
-    a versão atual dos contratos relacionados com as verificações da revisão."""
-    doc = s.get("documents", record["document"])
-    documents = [{"id": doc["id"], "title": doc["title"], "status": "peça processual anexada",
-                  "content": summary_text(record) + "\n\n" + doc["content"]}]
+def piece_title(doc):
+    """Título da peça nas fontes: tipo · polo · protocolo."""
+    info = meta(doc)
+    return f"{info.get('piece') or 'outra'} · {info.get('side') or 'sem polo'} · {info.get('filed') or 'sem data'}"
+
+
+def scope_pieces(s, record, scope, selected=None):
+    """Peças do escopo, na ordem do processo. `desde_ultima_decisao` vai da última peça de juízo em diante, com ela."""
+    docs = ordered(s, record)
+    if scope == "selecao":
+        wanted = set(selected or [])
+        return [d for d in docs if d["id"] in wanted]
+    if scope == "desde_ultima_decisao":
+        judged = [i for i, d in enumerate(docs) if meta(d).get("side") == "Juízo"]
+        return docs[judged[-1]:] if judged else []
+    return docs
+
+
+def scope_checked(s, record, scope, selected=None):
+    """Escopo validado para uma análise: só peças da sala e nunca vazio."""
+    if scope not in SCOPES:
+        raise UploadError(422, "Escopo de análise desconhecido.")
+    if scope == "selecao":
+        if not selected:
+            raise UploadError(422, "Escolha ao menos uma peça da sala.")
+        if any(doc not in record.get("documents", []) for doc in selected):
+            raise UploadError(422, "Peça indicada não está nesta sala.")
+    docs = scope_pieces(s, record, scope, selected)
+    if not docs:
+        raise UploadError(409, "A sala não tem peça de juízo para este escopo." if scope == "desde_ultima_decisao"
+                          else "Nenhuma peça no escopo escolhido.")
+    return docs
+
+
+def snapshot(docs):
+    """Peças usadas e o hash de cada uma: a análise fica desatualizada quando uma muda ou sai do escopo."""
+    return sorted(({"id": d["id"], "hash": d["hash"]} for d in docs), key=lambda item: item["id"])
+
+
+def resolve_mode(record, mode):
+    """Modo efetivo. Os apelidos `acusacao` e `defesa` viram `favor_cliente` quando o cliente é, respectivamente, o
+    Polo ativo e o Polo passivo; nos outros casos mantêm o texto antigo. Os modos de favor exigem o lado do cliente."""
+    if mode not in MODES:
+        raise UploadError(422, "Modo de análise desconhecido.")
+    client = (record.get("client") or {}).get("side")
+    if (mode == "acusacao" and client == "Polo ativo") or (mode == "defesa" and client == "Polo passivo"):
+        return "favor_cliente"
+    if mode in ("favor_cliente", "favor_adversario") and client not in ("Polo ativo", "Polo passivo"):
+        raise UploadError(409, "Defina o lado do cliente para esta análise.")
+    return mode
+
+
+def mode_words(mode):
+    return MODE_WORDS.get(mode, 280)
+
+
+def room_sources(s, record, question, document_ids, budget=24000, k=10):
+    """Fontes da sala para uma pergunta: por peça, as seções que melhor respondem (até `k` no total, com no máximo
+    SECTION_CHARS cada e `budget` caracteres ao todo). Sem seção que case, cada peça entra com a primeira seção."""
+    docs = {d["id"]: d for d in ordered(s, record) if d["id"] in set(document_ids)}
+    hits = search_sections(s, question, list(docs), k=k)
+    if not hits:
+        hits = [(doc_id, next(iter(doc["sections"])), doc["sections"][next(iter(doc["sections"]))], 0.0)
+                for doc_id, doc in docs.items() if doc["sections"]]
+    left, chosen = budget, defaultdict(list)
+    for doc_id, section, text, _ in hits:
+        body = text[:SECTION_CHARS]
+        cost = len(section) + len(body) + 8
+        if cost <= left:
+            chosen[doc_id].append((section, body))
+            left -= cost
+    out = []
+    for doc_id, doc in docs.items():
+        if doc_id not in chosen:
+            continue
+        order = {name: i for i, name in enumerate(doc["sections"])}
+        parts = sorted(chosen[doc_id], key=lambda item: order.get(item[0], 0))
+        content = "\n\n".join(f"### {section}\n{body}" for section, body in parts)
+        out.append({"id": doc_id, "title": piece_title(doc), "status": "peça processual anexada", "content": content,
+                    "limit": len(content)})
+    return out
+
+
+def digest_source(doc):
+    """A própria peça, como única fonte do resumo, até DIGEST_CHARS caracteres."""
+    return [{"id": doc["id"], "title": piece_title(doc), "status": "peça processual anexada",
+             "content": doc["content"], "limit": min(len(doc["content"]), DIGEST_CHARS)}]
+
+
+def piece_summaries(s, docs):
+    """Resumos gerados por IA das peças, só os da versão atual do texto."""
+    out = []
+    for doc in docs:
+        digest = s.get("digests", f"{doc['id']}:{PROMPT_VERSION}")
+        if digest and digest["hash"] == doc["hash"]:
+            out.append({"documento": doc["id"], "titulo": piece_title(doc), "resumo": digest["answer"],
+                        "observacao": "gerado por IA a partir da peça; cite a peça, não o resumo"})
+    return out
+
+
+def analysis_sources(s, record, mode, document_ids=None):
+    """Fontes da análise: trechos das peças da sala que respondem ao modo (`room_sources`), leis achadas pelo grafo
+    (`case_law`) e, no modo de contratos, a versão atual dos contratos com as verificações da revisão. Os fatos trazem
+    o lado do cliente, o quadro de argumentos, a última decisão e os resumos das peças."""
+    from . import arguments as argslib  # local: arguments importa este módulo
+    ids = list(record.get("documents", [])) if document_ids is None else list(document_ids)
+    _, text = task(record, mode)
+    documents = room_sources(s, record, f"{text} {RELATED_TERMS.get(mode, '')}", ids)
     for i, item in enumerate(case_law(s, record, mode), 1):
         documents.append({"id": f"LEX-{i}", "title": item["title"], "status": item["status"],
                           "content": item["text"], "ref": item["ref"], "origin": item["origin"],
                           "steps": item["steps"]})
-    facts = {"processo": {key: record.get(key) for key in ("number", "piece", "classe", "court", "value", "parties",
-                                                            "deadlines", "requests")},
+    client = record.get("client") or {}
+    pieces = [d for d in ordered(s, record) if d["id"] in set(ids)]
+    profile = {**EMPTY_PROFILE, **(record.get("profile") or {})}
+    facts = {"processo": {**{key: record.get(key) for key in ("number", "classe", "court", "value", "deadlines", "requests")},
+                          "parties": ai_parties(record)},
+             "resumo_do_processo": summary_text(record),
              "numero_cnj_valido": bool(record.get("cnj") and record["cnj"]["valid"]),
              "alertas_de_citacao": [a["title"] for a in record["alerts"]],
-             "contratos_relacionados": record.get("contract_links", [])}
-    side = AUTHOR.get(record.get("piece"))
-    names = [p["name"] for p in record.get("parties", []) if p["side"] == side]
-    if side and names:
-        # Sem isto o modelo atribui à parte contrária as citações feitas na própria peça.
-        facts["peca_apresentada_por"] = f"{side}: {' e '.join(names)}"
+             "contratos_relacionados": record.get("contract_links", []),
+             "lado_do_cliente": {"polo": client.get("side"), "parte": client.get("party")} if client.get("side") else None,
+             "quadro_de_argumentos": argslib.quadro(s, record, unanswered=mode == "responder"),
+             "resumos_das_pecas": piece_summaries(s, pieces)}
+    # Sem isto o modelo atribui à parte contrária as citações feitas na própria peça: cada peça traz o polo que a apresenta.
+    presented = []
+    for doc in pieces:
+        side = meta(doc).get("side")
+        names = [p["name"] for p in record.get("parties", []) if p.get("side") == side]
+        if side in ("Polo ativo", "Polo passivo") and names:
+            presented.append({"documento": doc["id"], "apresentada_por": f"{side}: {' e '.join(names)}"})
+    facts["quem_apresentou_cada_peca"] = presented
+    # Ficha: área, fase e risco. O objetivo só vai quando a equipe liberou o uso pela IA. A provisão nunca vai.
+    ficha = {"area": profile["area"], "phase": profile["phase"], "risk": profile["risk"]}
+    if profile.get("objective") and profile.get("objective_ai", True):
+        ficha["objective"] = profile["objective"]
+    facts["ficha_do_caso"] = ficha
+    # Só notas que a equipe liberou para a IA (`ai`) entram; as demais ficam fora de qualquer fonte.
+    ai_notes = notelib.for_ai(s, record)
+    if ai_notes:
+        facts["notas_da_equipe"] = ai_notes
+    judged = [d for d in pieces if meta(d).get("side") == "Juízo"]
+    if judged:
+        last = judged[-1]
+        digest = s.get("digests", f"{last['id']}:{PROMPT_VERSION}")
+        fresh = digest if digest and digest["hash"] == last["hash"] else None
+        facts["ultima_decisao"] = {"documento": last["id"], "titulo": piece_title(last),
+                                   "resumo": fresh["answer"] if fresh else None,
+                                   "trecho": None if fresh else last["content"][:1200]}
     if mode == "contratos":
         checks = []
         for id in record["contracts"]:
@@ -631,8 +1507,15 @@ def analysis_sources(s, record, mode):
 
 
 def task(record, mode):
-    """Título e instrução do modo, com os nomes das partes de cada polo."""
+    """Título e instrução do modo, com os nomes das partes de cada polo e, quando há lado do cliente, de cliente e
+    adversário."""
     title, text = MODES[mode]
     names = {side: " e ".join(p["name"] for p in record.get("parties", []) if (p["side"] == "Polo ativo") == active)
              or "não identificado" for side, active in (("ativo", True), ("passivo", False))}
-    return title, text.format(**names)
+    client = (record.get("client") or {}).get("side")
+    if client in ("Polo ativo", "Polo passivo"):
+        mine, theirs = (names["ativo"], names["passivo"]) if client == "Polo ativo" else (names["passivo"], names["ativo"])
+    else:
+        mine = theirs = "não definido"
+    names |= {"cliente": mine, "adversario": theirs}
+    return title.format(**names), text.format(**names)

@@ -56,3 +56,6 @@ export type Task = {id: string; title: string; kind: 'prazo' | 'tarefa'; status:
   owner: string | null; overdue: boolean; soon: boolean; created: string; actor: string}
 export type Note = {id: string; text: string; document: string | null; section: string | null; argument: string | null
   ai: boolean; actor: string; date: string}
+/** Item da agenda do escritório (`GET /api/agenda`): tarefa aberta com a sala e a faixa calculadas pelo servidor. */
+export type AgendaItem = Task & {process: string; process_number: string | null; process_title: string | null
+  band: 'vencidas' | 'hoje' | 'proximos' | 'depois' | 'sem_vencimento'}

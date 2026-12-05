@@ -8,7 +8,8 @@ export const MAIN = 'CTR-2026-042'
 
 export const pages = [
   ['overview', 'Início', LayoutDashboard], ['contracts', 'Contratos', FileText],
-  ['review', 'Revisão jurídica', ClipboardCheck], ['processes', 'Processos judiciais', Gavel], ['knowledge', 'Documentos', Database],
+  ['review', 'Revisão jurídica', ClipboardCheck], ['processes', 'Processos judiciais', Gavel], ['agenda', 'Agenda', CalendarClock],
+  ['knowledge', 'Documentos', Database],
   ['graph', 'Grafo de conhecimento', Network], ['policies', 'Políticas e regras', BookOpen],
   ['decisions', 'Decisões e exceções', Scale], ['impact', 'Análise de impacto', Zap],
   ['context', 'Consultas', Search], ['audit', 'Auditoria', Activity],
@@ -24,7 +25,7 @@ export const pageEyebrow: Record<string, string> = {
 
 /** Menu lateral: seções sempre visíveis, na ordem do trabalho (fazer, decidir, consultar, operar). */
 export const navSections = [
-  {name: 'Trabalho', pages: ['overview', 'contracts', 'processes', 'context']},
+  {name: 'Trabalho', pages: ['overview', 'contracts', 'processes', 'agenda', 'context']},
   {name: 'Governança', pages: ['decisions', 'impact', 'policies']},
   {name: 'Acervo', pages: ['knowledge', 'graph']},
   {name: 'Sistema', pages: ['audit', 'evaluation', 'settings']},

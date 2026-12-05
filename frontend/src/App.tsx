@@ -11,6 +11,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { Contracts, Overview } from './pages/Overview'
 import { Review } from './pages/Review'
 import { Processes } from './pages/processes'
+import { Agenda } from './pages/Agenda'
 import { NoteAction } from './pages/processes/notes'
 import { Knowledge } from './pages/Documents'
 import { Decisions, Impact, Policies } from './pages/Governance'
@@ -184,6 +185,7 @@ export function App() {
             roles={roles} setActor={switchActor} nav={nav} openProcess={openProcess}/>}
           {page === 'processes' && <Processes revision={revision} busy={!!busy} run={run} docLink={docLink} remove={removeProcess}
             selected={processId} select={setProcessId} openContract={openReview} roles={roles} refresh={refresh} today={demo.date || ''}/>}
+          {page === 'agenda' && <Agenda revision={revision} roles={roles} open={openProcess}/>}
           {page === 'knowledge' && <Knowledge revision={revision} sources={sources} docLink={docLink} busy={!!busy} remove={removeDocument}
             upload={async f => {
               const data = new FormData()

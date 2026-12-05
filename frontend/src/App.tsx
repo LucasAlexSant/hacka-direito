@@ -191,7 +191,7 @@ export function App() {
           {page === 'processes' && <Processes revision={revision} busy={!!busy} run={run} docLink={docLink} remove={removeProcess}
             selected={processId} select={selectRoom} startTab={processTab} openContract={openReview} roles={roles} refresh={refresh} today={demo.date || ''}/>}
           {page === 'agenda' && <Agenda revision={revision} roles={roles} open={openProcess}/>}
-          {page === 'knowledge' && <Knowledge revision={revision} sources={sources} docLink={docLink} busy={!!busy} remove={removeDocument}
+          {page === 'knowledge' && <Knowledge revision={revision} sources={sources} docLink={docLink} openProcess={openProcess} busy={!!busy} remove={removeDocument}
             upload={async f => {
               const data = new FormData()
               data.append('file', f)

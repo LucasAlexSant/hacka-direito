@@ -3,13 +3,13 @@ import { Plus, Search, Trash2 } from 'lucide-react'
 import { useData } from '../lib/api'
 import { cn, day, removable, type Row } from '../lib/utils'
 import type { DocLink } from '../lib/types'
-import { Badge, Card, fieldClass, PageHeader, Select, Table, buttonStyles } from '../components/ui'
+import { Badge, Card, fieldClass, linkClass, PageHeader, Select, Table, buttonStyles } from '../components/ui'
 
 const types = ['Política', 'Contrato', 'E-mail', 'Conversa', 'Aprovação', 'Norma', 'Solicitação', 'Processo judicial', 'Desconhecido']
 const states = ['vigente', 'substituída', 'minuta', 'em revisão', 'encerrado', 'aprovada', 'assinado', 'informal', 'histórico', 'classificação pendente', 'anexado']
 
-export function Knowledge({revision, sources, docLink, upload, busy, remove}: {revision: number; sources: Row[]; docLink: DocLink;
-  upload: (f: File) => void; busy: boolean; remove: (id: string, processBacked: boolean) => void}) {
+export function Knowledge({revision, sources, docLink, openProcess, upload, busy, remove}: {revision: number; sources: Row[]; docLink: DocLink;
+  openProcess: (id: string) => void; upload: (f: File) => void; busy: boolean; remove: (id: string, processBacked: boolean) => void}) {
   const [q, setQ] = useState('')
   const [source, setSource] = useState('')
   const [status, setStatus] = useState('')
@@ -17,7 +17,7 @@ export function Knowledge({revision, sources, docLink, upload, busy, remove}: {r
   const query = new URLSearchParams({q, source, status, type})
   const docs = useData<Row[]>('/documents?' + query, [], revision)
   return <div className="space-y-8">
-    <PageHeader eyebrow="Acervo e regras" title="Documentos" description="Busque no acervo ou importe um arquivo TXT, Markdown ou JSON.">
+    <PageHeader eyebrow="Acervo" title="Documentos" description="Busque no acervo ou importe um arquivo TXT, Markdown ou JSON.">
       <label className={cn(buttonStyles('primary'), busy && 'pointer-events-none opacity-50')}>
         <Plus size={16}/>{busy ? 'Processando…' : 'Importar documento'}
         <input type="file" accept=".txt,.md,.json" disabled={busy} className="sr-only"
@@ -41,7 +41,10 @@ export function Knowledge({revision, sources, docLink, upload, busy, remove}: {r
         </div>
       </div>
       <Table headers={['Documento', 'Fonte', 'Data', 'Estado', '']} rows={docs.map(d => [
-        <div className="min-w-0">{docLink(d.id, d.title)}<small className="mt-0.5 block text-xs text-mute">{d.type} · {d.id}</small></div>,
+        <div className="min-w-0">{docLink(d.id, d.title)}
+          {d.metadata?.process && <span className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-mute">Peça da sala
+            <button type="button" className={linkClass} onClick={() => openProcess(d.metadata.process)}>Abrir sala</button></span>}
+          <small className="mt-0.5 block text-xs text-mute">{d.type} · {d.id}</small></div>,
         sources.find(s => s.id === d.source)?.name, day(d.date), <Badge>{d.status}</Badge>,
         removable(d) && <button type="button" aria-label={`Remover ${d.title} do acervo`} title="Remover do acervo"
           onClick={() => remove(d.id, Boolean(d.metadata?.process))}

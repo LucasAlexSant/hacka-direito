@@ -46,7 +46,7 @@ export function ArgumentsPanel({item, pieces, docLink, revision, busy, run, edit
       options={[['quadro', 'Quadro'], ['simulador', 'Simulador']]}/>
     {view === 'simulador' ? <HearingPanel processId={item.id} client={board.client} theses={clientTheses} edit={edit} docLink={docLink}/> : <>
       <div className="flex justify-end"><BoardButton processId={item.id}/></div>
-      {board.notice &&<ClientNotice base={base} busy={busy} run={run} notice={board.notice}/>}
+      {board.notice &&<ClientNotice base={base} processId={item.id} busy={busy} run={run} notice={board.notice}/>}
       {board.proposals.length > 0 && <Proposals proposals={board.proposals} shared={shared}/>}
       {cols ? <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
         {columnTitles.map(([key, title]) => <section key={key} aria-label={title} className="min-w-0 space-y-3">

@@ -88,7 +88,7 @@ export function RoomHeader({item, revision, busy, run, remove, docLink, pieces, 
         <PartyCard label="Polo ativo" parties={parties.filter(p => p.side === 'Polo ativo')} pieces={pieces} docLink={docLink}/>
         <PartyCard label="Polo passivo" parties={parties.filter(p => p.side === 'Polo passivo')} pieces={pieces} docLink={docLink}/>
       </div>
-      <ClientNotice base={path} busy={busy} run={run} notice="Defina quem é o cliente. Sem isso, as teses e o quadro não separam os lados."/>
+      <ClientNotice base={path} processId={item.id} busy={busy} run={run} notice="Defina quem é o cliente. Sem isso, as teses e o quadro não separam os lados."/>
     </div>}
 
     {chat && <Drawer title="Perguntar à sala" close={() => setChat(false)} width="max-w-[720px]">

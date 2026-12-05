@@ -1,4 +1,5 @@
-"""Pendências da sala (`processes.pendencias`, exposta em GET /api/processes/{id}): sem IA e sem rede. Dados sintéticos:
+"""Pendências da sala (`processes.pendencias`, exposta em GET /api/processes/{id} e, resumida, em GET /api/processes):
+sem IA e sem rede. Dados sintéticos:
 a sala de exemplo completa. A data de referência é 6/7/2026, então uma tarefa aberta com início em junho já está
 vencida."""
 import pytest
@@ -57,6 +58,14 @@ def pendencias(client, pid):
 
 def item(client, pid, code):
     return next((p for p in pendencias(client, pid) if p["code"] == code), None)
+
+
+def lista(client, actor="mariana"):
+    return client.get("/api/processes", headers={"Authorization": "Bearer " + auth.issue(actor)}).json()
+
+
+def na_lista(client, pid, actor="mariana"):
+    return next(row["pendencias"] for row in lista(client, actor) if row["id"] == pid)
 
 
 def put_task(client, pid, task_id, due, status="aberta"):
@@ -179,3 +188,39 @@ def test_get_processo_devolve_pendencias_ao_lado_de_situation_e_readiness(client
     assert body["pendencias"] == pendencias(client, pid)
     assert {"code", "label", "count", "tab", "ids"} == set(body["pendencias"][0])
     assert body["pendencias"][0]["code"] == "peca_nao_conferida"
+
+
+def test_lista_traz_os_mesmos_codigos_e_contagens_do_detalhe_em_cada_sala(client):
+    pid, docs = sample(client)
+    complete(client, pid)
+    client.patch(f"/api/processes/{pid}/documents/{docs['petição inicial']}", json={"reviewed": False})
+    put_task(client, pid, "TSK-vencida", "2026-07-03")
+    nova = client.post("/api/processes/rooms", json={"title": "Sala nova"}).json()["id"]
+    rows = {row["id"]: row["pendencias"] for row in lista(client)}
+    assert rows[pid] and rows[nova]
+    for room_id in (pid, nova):
+        detail = client.get(f"/api/processes/{room_id}").json()
+        assert [(p["code"], p["count"]) for p in rows[room_id]] == [
+            (p["code"], p["count"]) for p in detail["pendencias"]]
+
+
+def test_itens_da_lista_trazem_so_code_label_count_e_tab(client):
+    pid, docs = sample(client)
+    client.patch(f"/api/processes/{pid}/documents/{docs['petição inicial']}", json={"reviewed": False})
+    sala = na_lista(client, pid)
+    assert sala
+    for found in sala:
+        assert set(found) == {"code", "label", "count", "tab"}
+
+
+def test_sala_que_o_ator_nao_ve_fica_fora_da_lista(client):
+    pid, _ = sample(client)
+    assert pid in [row["id"] for row in lista(client)]
+    assert pid not in [row["id"] for row in lista(client, "felipe")]
+
+
+def test_sala_sem_pendencias_traz_lista_vazia_na_listagem(client):
+    pid, _ = sample(client)
+    complete(client, pid)
+    assert pendencias(client, pid) == []
+    assert na_lista(client, pid) == []

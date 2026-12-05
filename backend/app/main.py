@@ -613,7 +613,8 @@ def create_app(db=engine, corpus=None):
     @app.get("/api/processes", tags=["Processos"])
     def list_processes(actor: auth.Actor):
         """Salas que o ator vê, nesta ordem: as com tarefa vencida; depois, pelo próximo prazo (sem prazo, no fim);
-        depois, as mais recentes. Cada sala traz `next_due`, `overdue` e `due_soon` (prazo até o horizonte de aviso)."""
+        depois, as mais recentes. Cada sala traz `next_due`, `overdue` e `due_soon` (prazo até o horizonte de aviso),
+        e `pendencias`: o resumo de `processes.pendencias`, com `code`, `label`, `count` e `tab`, sem `ids`."""
         with session() as s:
             rolls = tasklib.rollup(s.all("case_tasks"), today())
             rows = []
@@ -622,7 +623,8 @@ def create_app(db=engine, corpus=None):
                     continue
                 roll = rolls.get(p["id"], {"next_due": None, "overdue": 0})
                 due_soon = bool(roll["next_due"] and roll["next_due"] <= tasklib.horizon(p.get("court")))
-                rows.append({**cases.summary(p), **roll, "due_soon": due_soon})
+                resumo = [{k: item[k] for k in ("code", "label", "count", "tab")} for item in cases.pendencias(s, p)]
+                rows.append({**cases.summary(p), **roll, "due_soon": due_soon, "pendencias": resumo})
             rows.sort(key=lambda r: r.get("updated") or r.get("date") or "", reverse=True)
             rows.sort(key=lambda r: (r["overdue"] == 0, r["next_due"] is None, r["next_due"] or ""))
             return rows

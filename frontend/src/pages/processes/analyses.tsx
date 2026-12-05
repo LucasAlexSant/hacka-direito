@@ -39,9 +39,9 @@ function LawPath({doc, label}: {doc: Row; label: string}) {
 
 /** Análises da sala: escopo, modo, histórico e selo de desatualização. Cada análise roda como tarefa; a lista vem de
  * `GET /processes/{id}/analyses`, com `outdated` e `new_documents` calculados no servidor. `request` pede uma análise
- * vinda de fora da aba (botões da Resumo). */
-export function AnalysesPanel({item, revision, docLink, request}: {item: Row; revision: number; docLink: DocLink;
-  request: {mode: string; at: number} | null}) {
+ * vinda de fora da aba (botões da Resumo). `openSimulator` abre Teses no Simulador (modo Audiência). */
+export function AnalysesPanel({item, revision, docLink, request, openSimulator}: {item: Row; revision: number; docLink: DocLink;
+  request: {mode: string; at: number} | null; openSimulator: () => void}) {
   const id = item.id
   const pieces: CaseDocument[] = item.case_documents || []
   const client: string | null = item.client?.side || null
@@ -158,6 +158,11 @@ export function AnalysesPanel({item, revision, docLink, request}: {item: Row; re
           <Button variant="primary" size="sm" disabled={!canGenerate} onClick={() => launch(mode, scope, picked)}>
             <Sparkles size={15} aria-hidden="true"/> Gerar “{modeTitle(mode)}” com este escopo</Button>
           {needsClient(mode) && !client && <span className="text-xs text-mute">Defina o lado do cliente na sala.</span>}
+        </div>}
+
+        {mode === 'audiencia' && <div className="flex flex-wrap items-center gap-3">
+          <Hint>Para testar as teses com o juiz e os advogados das duas partes, use o Simulador.</Hint>
+          <Button size="sm" onClick={openSimulator}>Abrir Simulador</Button>
         </div>}
 
         {running && <div role="status" className="space-y-4 rounded-2xl bg-paper p-6 ring-1 ring-line">

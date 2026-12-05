@@ -91,13 +91,13 @@ export function RelationsPanel({item, revision, docLink, openContract, select}: 
   </div>
 }
 
-export function AnalysisPanel({item, revision, docLink, view, setView, request, check, runCheck}: {item: Row;
+export function AnalysisPanel({item, revision, docLink, view, setView, request, check, runCheck, openSimulator}: {item: Row;
   revision: number; docLink: DocLink; view: 'ai' | 'consistency'; setView: (view: 'ai' | 'consistency') => void;
-  request: {mode: string; at: number} | null; check: Analysis; runCheck: () => void}) {
+  request: {mode: string; at: number} | null; check: Analysis; runCheck: () => void; openSimulator: () => void}) {
   return <div className="space-y-6">
     <Segmented label="Tipo de análise" value={view} onChange={v => setView(v as 'ai' | 'consistency')}
       options={[['ai', 'Com IA'], ['consistency', 'Consistência', check.result?.argumentos?.length]]}/>
-    {view === 'ai' ? <AnalysesPanel item={item} revision={revision} docLink={docLink} request={request}/>
+    {view === 'ai' ? <AnalysesPanel item={item} revision={revision} docLink={docLink} request={request} openSimulator={openSimulator}/>
       : <ConsistencyPanel check={check} run={runCheck} docLink={docLink} outdated={Boolean(item.consistency_outdated)}/>}
   </div>
 }

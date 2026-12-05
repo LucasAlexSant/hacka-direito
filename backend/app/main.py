@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager, contextmanager
 from datetime import date, timedelta
 import csv
+import hashlib
 import io
 import json
 import logging
@@ -1057,6 +1058,49 @@ def create_app(db=engine, corpus=None):
         return Response(body, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         headers={"Content-Disposition": f'attachment; filename="roteiro-{sim}.docx"'})
 
+    @app.post("/api/processes/{id}/hearing/simulations/{sim}/treino", tags=["Processos"], status_code=202)
+    def train_answer(id: str, sim: str, data: HearingTrainIn, actor: auth.Actor):
+        """Modo treino (fase 4): o juiz aponta as lacunas da resposta escrita do advogado a uma pergunta da simulação,
+        como tarefa. Recusas antes do job: 404 (sala sem acesso ou simulação de outra sala), 409 (simulação sem resposta
+        do modelo, ou perguntas da tese indisponíveis), 422 (tese fora da simulação, pergunta fora da lista, resposta
+        vazia) e 503 (sem provedor aprovado). A resposta não é gravada: só a telemetria vai para a governança."""
+        with session() as s:
+            record = room(s, id, actor)
+            row = s.get("hearing_simulations", sim)
+            if not row or row["process"] != id:
+                raise HTTPException(404, "Simulação não encontrada nesta sala.")
+            if row["result"].get("status") == "unavailable":
+                raise HTTPException(409, "A simulação não teve resposta do modelo, então não há perguntas para treinar.")
+            block = row["result"]["por_tese"].get(data.tese)
+            if block is None:
+                raise HTTPException(422, "Tese fora desta simulação.")
+            questions = block["perguntas"]
+            if hearing.is_unavailable(questions):
+                raise HTTPException(409, "As perguntas desta tese não tiveram resposta do modelo, então não há o que treinar.")
+            if data.pergunta >= len(questions):
+                raise HTTPException(422, "Pergunta fora da lista desta simulação.")
+            answer = data.resposta.strip()
+            if not answer:
+                raise HTTPException(422, "Escreva a resposta antes de enviar ao juiz.")
+            ai_ready(record)
+            key = jobslib.cache_key("treino", id, sim, data.tese, data.pergunta,
+                                    hashlib.sha256(answer.encode()).hexdigest(), hearing.PROMPT_VERSION)
+        only = ai_only(record)
+
+        def work(report):
+            report("o juiz está lendo a resposta")
+            log = []
+            try:
+                with session() as s:
+                    return hearing.train(s, record, row, data.tese, data.pergunta, answer, log=log, only=only)
+            finally:
+                # A telemetria vai para a governança mesmo se a chamada falhar no meio. A resposta não entra no job.
+                with session(True) as s:
+                    for telemetry in log:
+                        governance.record(s, actor, telemetry)
+
+        return jobs.submit("treino", key, actor, work)
+
     @app.post("/api/processes/{id}/documents/{doc}/digest", tags=["Processos"], status_code=202)
     def digest_piece(id: str, doc: str, actor: auth.Actor):
         """Resumo da peça por IA, como tarefa. O resumo não é fonte: nas análises ele entra como `resumos_das_pecas`."""
@@ -1944,6 +1988,12 @@ class AnalysisIn(BaseModel):
 
 class HearingPrepIn(BaseModel):
     theses: list[str] = Field(default_factory=list, max_length=50)
+
+
+class HearingTrainIn(BaseModel):
+    tese: str = Field(max_length=80)
+    pergunta: int = Field(ge=0)
+    resposta: str = Field(max_length=1500)
 
 
 class ChatIn(BaseModel):

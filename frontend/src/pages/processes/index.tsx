@@ -20,6 +20,9 @@ import { OverviewPanel } from './overview'
 import { EditProfile } from './EditProfile'
 import { PieceDrawer } from './PieceDrawer'
 
+/** Abas da sala, na ordem da barra. `openProcess` (App) aceita uma delas para abrir a sala nessa aba. */
+export type RoomTab = 'painel' | 'andamento' | 'teses' | 'analises' | 'prazos' | 'fundamentos' | 'relacoes'
+
 const empty: Row = {}
 const capabilities: [LucideIcon, string, string][] = [
   [BadgeCheck, 'Número CNJ', 'Dígito verificador, tribunal, segmento e origem.'],
@@ -29,9 +32,9 @@ const capabilities: [LucideIcon, string, string][] = [
 ]
 
 /** Salas de processo: uma sala reúne as peças de um número CNJ. Lista à esquerda, detalhe e autos à direita. */
-export function Processes({revision, busy, run, docLink, selected, select, openContract, remove, roles, refresh, today}: {revision: number;
+export function Processes({revision, busy, run, docLink, selected, select, openContract, remove, roles, refresh, today, startTab}: {revision: number;
   busy: boolean; run: Run; docLink: DocLink; selected: string; select: (id: string) => void; openContract: (id: string) => void;
-  remove: (id: string) => void; roles: Record<string, string[]>; refresh: () => void; today: string}) {
+  remove: (id: string) => void; roles: Record<string, string[]>; refresh: () => void; today: string; startTab: RoomTab}) {
   const {data: rows, ready, current} = useDataState<Row[]>('/processes', [], revision)
   const [creating, setCreating] = useState(false)
   // Rascunho do assistente: só em memória, nesta página. Nunca vai para localStorage (há CPF e estratégia do cliente).
@@ -114,8 +117,8 @@ export function Processes({revision, busy, run, docLink, selected, select, openC
   }
 
   return <div className="space-y-8">
-    <PageHeader eyebrow="Acervo e análise" title="Processos judiciais"
-      description="Uma sala reúne as peças de um processo: partes, leis e precedentes citados, cronologia e alertas. Cada peça entra com tipo, polo e data de protocolo.">
+    <PageHeader eyebrow="Escritório" title="Processos judiciais"
+      description="Uma sala reúne as peças de um processo judicial, com prazos, teses, análises e alertas.">
       <Button variant="primary" disabled={busy} onClick={() => setCreating(true)}><Plus size={16}/> Nova sala</Button>
       <FilePicker disabled={busy} onFiles={files => void upload(files[0])} label={busy ? 'Processando…' : 'Anexar peça avulsa'} variant="secondary"/>
     </PageHeader>
@@ -129,7 +132,7 @@ export function Processes({revision, busy, run, docLink, selected, select, openC
       : !rows.length ? <Onboarding busy={busy} onCreate={() => setCreating(true)} onFile={upload} sample={sample}/>
       : <div className="grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
         <RoomList rows={rows} id={id} select={choose} busy={busy} sample={sample}/>
-        {item.id === id ? <ProcessDetail key={id} item={item} revision={revision} busy={busy} roles={roles} run={run}
+        {item.id === id ? <ProcessDetail key={id} item={item} revision={revision} busy={busy} roles={roles} run={run} startTab={startTab}
           docLink={docLink} select={choose} openContract={openContract} remove={remove} extract={extract}
           summarize={summarize} afterAttach={afterAttach} progress={progress} extractedAt={extractedAt} refresh={refresh}
           fromPiece={piecedRoom === id} dismissFromPiece={() => setPiecedRoom('')}/>
@@ -198,15 +201,17 @@ function useWide() {
 }
 
 function ProcessDetail({item, revision, busy, roles, run, docLink, select, openContract, remove, extract, summarize,
-  afterAttach, progress, extractedAt, refresh, fromPiece, dismissFromPiece}: {item: Row; revision: number; busy: boolean; roles: Record<string, string[]>; run: Run;
+  afterAttach, progress, extractedAt, refresh, fromPiece, dismissFromPiece, startTab}: {item: Row; revision: number; busy: boolean; roles: Record<string, string[]>; run: Run;
   docLink: DocLink; select: (id: string) => void; openContract: (id: string) => void; remove: (id: string) => void;
   extract: (processId: string, doc: string) => void; summarize: (processId: string, doc: string) => void;
   afterAttach: (processId: string, detail: Row) => void; progress: Record<string, Progress>; extractedAt: number; refresh: () => void;
   /** Sala acabou de ser criada por peça avulsa, sem ficha. */
-  fromPiece: boolean; dismissFromPiece: () => void}) {
-  /** Aba aberta. Fica aqui, então dura enquanto a sala está na tela; `key={id}` em `Processes` recria este componente
-   * ao trocar de sala, e a aba volta ao Painel. */
-  const [tab, setTab] = useState('painel')
+  fromPiece: boolean; dismissFromPiece: () => void;
+  /** Aba com que a sala abre: o Painel, salvo quando `openProcess` pede outra. */
+  startTab: RoomTab}) {
+  /** Aba aberta. Começa em `startTab` e fica aqui, então dura enquanto a sala está na tela; `key={id}` em `Processes`
+   * recria este componente ao trocar de sala, e a aba volta ao Painel (App zera `startTab` em `selectRoom`). */
+  const [tab, setTab] = useState<string>(startTab)
   const wide = useWide()
   const [analysisView, setAnalysisView] = useState<'ai' | 'consistency'>('ai')
   const [request, setRequest] = useState<{mode: string; at: number} | null>(null)

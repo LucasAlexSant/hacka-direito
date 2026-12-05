@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useDataState } from '../lib/api'
 import { cn } from '../lib/utils'
 import type { AgendaItem } from '../lib/types'
+import type { RoomTab } from './processes'
 import { Card, PageHeader, SectionTitle, Segmented, Skeleton } from '../components/ui'
 
 type Band = AgendaItem['band']
@@ -19,7 +20,7 @@ const shortDay = (iso: string | null) => iso ? `${iso.slice(8, 10)}/${iso.slice(
 
 /** Agenda do escritório: tarefas abertas de todas as salas que a pessoa pode ver, por faixa de vencimento.
  * Lê `GET /api/agenda?mine=` (`tasks.agenda`); a faixa e a ordem vêm do servidor. */
-export function Agenda({revision, roles, open}: {revision: number; roles: Record<string, string[]>; open: (id: string) => void}) {
+export function Agenda({revision, roles, open}: {revision: number; roles: Record<string, string[]>; open: (id: string, tab: RoomTab) => void}) {
   const [scope, setScope] = useState<Scope>('todas')
   const {data, ready, error} = useDataState<AgendaData>('/agenda?mine=' + (scope === 'minhas'), empty, revision)
   // Com falha, o aviso global de carregamento (App) já aparece: não mostra "nenhum prazo" por engano.
@@ -44,8 +45,8 @@ export function Agenda({revision, roles, open}: {revision: number; roles: Record
             {data.items.filter(item => item.band === band).map(item => {
               const who = item.owner ? (roles[item.owner]?.[0] ?? item.owner) : 'Sem responsável'
               return <li key={item.id}>
-                {/* A aba Prazos não pode ser escolhida de fora da sala: o clique abre a sala. */}
-                <button type="button" onClick={() => open(item.process)}
+                {/* O clique abre a sala na aba Prazos. */}
+                <button type="button" onClick={() => open(item.process, 'prazos')}
                   className="flex w-full min-w-0 flex-col gap-2 px-5 py-3.5 text-left transition-colors hover:bg-sunk sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                   <span className="min-w-0">
                     <span className="block truncate font-medium text-ink">{item.title}</span>

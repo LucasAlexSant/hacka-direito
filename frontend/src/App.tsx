@@ -10,7 +10,7 @@ import { GuideBar, Sidebar, Topbar } from './components/Shell'
 import { CommandPalette } from './components/CommandPalette'
 import { Contracts, Overview } from './pages/Overview'
 import { Review } from './pages/Review'
-import { Processes } from './pages/processes'
+import { Processes, type RoomTab } from './pages/processes'
 import { Agenda } from './pages/Agenda'
 import { NoteAction } from './pages/processes/notes'
 import { Knowledge } from './pages/Documents'
@@ -32,6 +32,8 @@ export function App() {
   const [palette, setPalette] = useState(false)
   const [contract, setContract] = useState(MAIN)
   const [processId, setProcessId] = useState('')
+  /** Aba com que a sala abre. Só `openProcess` a escolhe; o menu e a troca de sala voltam ao Painel. */
+  const [processTab, setProcessTab] = useState<RoomTab>('painel')
   const [revision, setRevision] = useState(0)
   const [step, setStep] = useState(-1)
   const [document, setDocument] = useState('')
@@ -80,7 +82,7 @@ export function App() {
   }, [])
   useEffect(() => { setLoadError('') }, [revision])
 
-  function nav(id: string) {
+  function nav(id: string, tab: RoomTab = 'painel') {
     setMenuOpen(false)
     if (id !== page) {
       setMessage('')
@@ -88,6 +90,7 @@ export function App() {
     }
     location.hash = id
     setPage(id)
+    if (id === 'processes') setProcessTab(tab)
   }
   function guide(n: number) {
     setStep(n)
@@ -97,7 +100,9 @@ export function App() {
     }
   }
   function openReview(id: string) {setContract(id); nav('review')}
-  function openProcess(id: string) {setProcessId(id); nav('processes')}
+  function openProcess(id: string, tab: RoomTab = 'painel') {setProcessId(id); nav('processes', tab)}
+  /** Troca de sala pela lista ou pelas relações: a aba volta ao Painel. */
+  function selectRoom(id: string) {setProcessId(id); setProcessTab('painel')}
   async function removeDocument(id: string, processBacked: boolean) {
     const warning = processBacked
       ? 'Esta peça pertence a um processo judicial. Remover a peça também remove o processo e suas relações no grafo. Continuar?'
@@ -184,7 +189,7 @@ export function App() {
             approve={field => run('/approvals', {contract, field}, 'Registro da aprovação')}
             roles={roles} setActor={switchActor} nav={nav} openProcess={openProcess}/>}
           {page === 'processes' && <Processes revision={revision} busy={!!busy} run={run} docLink={docLink} remove={removeProcess}
-            selected={processId} select={setProcessId} openContract={openReview} roles={roles} refresh={refresh} today={demo.date || ''}/>}
+            selected={processId} select={selectRoom} startTab={processTab} openContract={openReview} roles={roles} refresh={refresh} today={demo.date || ''}/>}
           {page === 'agenda' && <Agenda revision={revision} roles={roles} open={openProcess}/>}
           {page === 'knowledge' && <Knowledge revision={revision} sources={sources} docLink={docLink} busy={!!busy} remove={removeDocument}
             upload={async f => {

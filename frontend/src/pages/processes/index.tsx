@@ -1,12 +1,12 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { motion } from 'motion/react'
 import { BadgeCheck, FileSearch, Network, Plus, Search, Sparkles, TriangleAlert, UploadCloud, type LucideIcon } from 'lucide-react'
-import { api, useData, useDataState, waitForJob } from '../../lib/api'
-import { clientSides } from '../../lib/catalog'
+import { api, currentProfile, useData, useDataState, waitForJob } from '../../lib/api'
 import { cn, type Row } from '../../lib/utils'
 import type { Analysis, CaseDocument, DocLink, Run, Task } from '../../lib/types'
-import { Badge, Button, Field, Hint, Notice, PageHeader, Select, Skeleton, Stat, Tabs, fieldClass } from '../../components/ui'
+import { Badge, Button, Hint, Notice, PageHeader, Skeleton, Stat, Tabs, fieldClass } from '../../components/ui'
 import { CaseFiles } from './CaseFiles'
+import { NewRoomWizard, emptyWizard, type WizardDraft } from './NewRoomWizard'
 import { ChatPanel } from './chat'
 import { TasksPanel } from './tasks'
 import { FilePicker } from './AttachDocument'
@@ -29,21 +29,20 @@ const matchesQuery = (r: Row, q: string) => [r.number, r.title, r.classe, r.cour
   .filter(Boolean).join(' ').toLowerCase().includes(q.trim().toLowerCase())
 
 /** Salas de processo: uma sala reúne as peças de um número CNJ. Lista à esquerda, detalhe e autos à direita. */
-export function Processes({revision, busy, run, docLink, selected, select, openContract, remove, roles}: {revision: number;
+export function Processes({revision, busy, run, docLink, selected, select, openContract, remove, roles, refresh, today}: {revision: number;
   busy: boolean; run: Run; docLink: DocLink; selected: string; select: (id: string) => void; openContract: (id: string) => void;
-  remove: (id: string) => void; roles: Record<string, string[]>}) {
+  remove: (id: string) => void; roles: Record<string, string[]>; refresh: () => void; today: string}) {
   const {data: rows, ready, current} = useDataState<Row[]>('/processes', [], revision)
   const [query, setQuery] = useState('')
   const [creating, setCreating] = useState(false)
+  // Rascunho do assistente: só em memória, nesta página. Nunca vai para localStorage (há CPF e estratégia do cliente).
+  const [draft, setDraft] = useState<WizardDraft>(() => emptyWizard(currentProfile()))
   const [progress, setProgress] = useState<Record<string, Progress>>({})
   const [extractedAt, setExtractedAt] = useState(0)
-  const [reloaded, setReloaded] = useState(0)
   const id = rows.some(r => r.id === selected) ? selected : rows[0]?.id || ''
   // Só busca o detalhe com a lista da revisão atual: após uma remoção, a lista antiga ainda cita o processo apagado.
-  const item = useData<Row>(current && id ? '/processes/' + encodeURIComponent(id) : '', empty, revision + reloaded)
+  const item = useData<Row>(current && id ? '/processes/' + encodeURIComponent(id) : '', empty, revision)
   const visible = rows.filter(r => !query.trim() || matchesQuery(r, query))
-  /** Recarrega só a sala aberta (a lista não muda). A T007 troca por `refresh` de App.tsx. */
-  const refresh = () => setReloaded(n => n + 1)
 
   async function upload(file: File) {
     const data = new FormData()
@@ -59,12 +58,11 @@ export function Processes({revision, busy, run, docLink, selected, select, openC
     const result = await run('/processes/sample?completo=true', {}, 'Anexação do processo de exemplo')
     if (result) select(result.id)
   }
-  async function create(payload: Row) {
-    const result = await run('/processes/rooms', payload, 'Criação da sala')
-    if (result) {
-      setCreating(false)
-      select(result.id)
-    }
+  /** Fecha o assistente e seleciona a sala. Sala criada zera o rascunho para a próxima. */
+  function openRoom(roomId: string, created: boolean) {
+    setCreating(false)
+    if (created) setDraft(emptyWizard(currentProfile()))
+    select(roomId)
   }
 
   /** Extração de teses de uma peça de polo ou do juízo. O andamento aparece em `CaseFiles`; ao concluir, a aba
@@ -97,7 +95,7 @@ export function Processes({revision, busy, run, docLink, selected, select, openC
         delete next[key]
         return next
       })
-      setReloaded(n => n + 1)
+      refresh()
     } catch (e) {
       show((e as Error).message, true)
     }
@@ -112,9 +110,8 @@ export function Processes({revision, busy, run, docLink, selected, select, openC
   return <div className="space-y-8">
     <PageHeader eyebrow="Acervo e análise" title="Processos judiciais"
       description="Uma sala reúne as peças de um processo: partes, leis e precedentes citados, cronologia e alertas. Cada peça entra com tipo, polo e data de protocolo.">
-      <Button variant="secondary" disabled={busy} onClick={() => setCreating(open => !open)}><Plus size={16}/> Nova sala</Button>
-      <Button variant="secondary" disabled={busy} onClick={sample}><FileSearch size={16}/> Carregar exemplo</Button>
-      <FilePicker disabled={busy} onFiles={files => void upload(files[0])} label={busy ? 'Processando…' : 'Anexar processo'} variant="primary"/>
+      <Button variant="primary" disabled={busy} onClick={() => setCreating(true)}><Plus size={16}/> Nova sala</Button>
+      <FilePicker disabled={busy} onFiles={files => void upload(files[0])} label={busy ? 'Processando…' : 'Anexar peça avulsa'} variant="secondary"/>
     </PageHeader>
 
     {busy && <div aria-hidden="true" className="h-0.5 overflow-hidden rounded-full bg-brand-soft">
@@ -123,16 +120,16 @@ export function Processes({revision, busy, run, docLink, selected, select, openC
     </div>}
 
     {!ready ? <ProcessesSkeleton/>
-      : !rows.length && !creating ? <Onboarding busy={busy} onFile={upload} sample={sample}/>
+      : !rows.length ? <Onboarding busy={busy} onFile={upload} sample={sample}/>
       : <div className="grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
-        <ProcessList rows={visible} total={rows.length} id={id} query={query} setQuery={setQuery} select={select}
-          creating={creating} busy={busy} onCreate={create} onCancel={() => setCreating(false)}/>
-        {!rows.length ? <Hint>Crie a sala ou anexe uma peça para começar.</Hint>
-          : item.id === id ? <ProcessDetail key={id} item={item} revision={revision} busy={busy} roles={roles} run={run}
-            docLink={docLink} select={select} openContract={openContract} remove={remove} extract={extract}
-            summarize={summarize} afterAttach={afterAttach} progress={progress} extractedAt={extractedAt} refresh={refresh}/>
+        <ProcessList rows={visible} total={rows.length} id={id} query={query} setQuery={setQuery} select={select}/>
+        {item.id === id ? <ProcessDetail key={id} item={item} revision={revision} busy={busy} roles={roles} run={run}
+          docLink={docLink} select={select} openContract={openContract} remove={remove} extract={extract}
+          summarize={summarize} afterAttach={afterAttach} progress={progress} extractedAt={extractedAt} refresh={refresh}/>
           : <DetailSkeleton/>}
       </div>}
+    {creating && <NewRoomWizard draft={draft} setDraft={setDraft} today={today} roles={roles} revision={revision} refresh={refresh}
+      afterAttach={afterAttach} creator={currentProfile()} onClose={() => setCreating(false)} onOpen={openRoom}/>}
   </div>
 }
 
@@ -165,45 +162,10 @@ function Onboarding({busy, onFile, sample}: {busy: boolean; onFile: (file: File)
   </div>
 }
 
-function NewRoomForm({busy, onCreate, onCancel}: {busy: boolean; onCreate: (payload: Row) => void; onCancel: () => void}) {
-  const [number, setNumber] = useState('')
-  const [title, setTitle] = useState('')
-  const [side, setSide] = useState('')
-  const [secret, setSecret] = useState(false)
-  return <form className="space-y-3 rounded-xl bg-paper p-4 shadow-card ring-1 ring-line"
-    onSubmit={e => {
-      e.preventDefault()
-      onCreate({number: number.trim() || null, title: title.trim() || null, client_side: side || null, secret})
-    }}>
-    <p className="text-sm font-semibold text-ink">Nova sala</p>
-    <Field label="Número CNJ (opcional)">
-      <input value={number} onChange={e => setNumber(e.target.value)} placeholder="NNNNNNN-DD.AAAA.J.TR.OOOO" className={cn(fieldClass, 'font-mono')}/>
-    </Field>
-    <Field label="Título (opcional)">
-      <input value={title} onChange={e => setTitle(e.target.value)} placeholder="Ex.: Cobrança Nexora × DataCloud" className={fieldClass}/>
-    </Field>
-    <Field label="Lado do cliente">
-      <Select value={side} onChange={e => setSide(e.target.value)}>
-        {clientSides.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
-      </Select>
-    </Field>
-    <label className="flex items-center gap-2.5 text-sm text-ink-2">
-      <input type="checkbox" checked={secret} onChange={e => setSecret(e.target.checked)} className="size-4 accent-brand"/>
-      Segredo de justiça: IA só com modelo local
-    </label>
-    <div className="flex justify-end gap-2">
-      <Button size="sm" onClick={onCancel}>Cancelar</Button>
-      <Button size="sm" variant="primary" type="submit" disabled={busy}>Criar sala</Button>
-    </div>
-  </form>
-}
-
-function ProcessList({rows, total, id, query, setQuery, select, creating, busy, onCreate, onCancel}: {rows: Row[]; total: number;
-  id: string; query: string; setQuery: (q: string) => void; select: (id: string) => void; creating: boolean; busy: boolean;
-  onCreate: (payload: Row) => void; onCancel: () => void}) {
+function ProcessList({rows, total, id, query, setQuery, select}: {rows: Row[]; total: number;
+  id: string; query: string; setQuery: (q: string) => void; select: (id: string) => void}) {
   const groups: [string, Row[]][] = [['Com número CNJ', rows.filter(r => r.number)], ['Sem número CNJ', rows.filter(r => !r.number)]]
   return <aside className="space-y-3 xl:sticky xl:top-24">
-    {creating && <NewRoomForm busy={busy} onCreate={onCreate} onCancel={onCancel}/>}
     <div className="flex items-center justify-between px-1">
       <h2 className="text-sm font-semibold text-ink">Salas</h2>
       <span className="text-xs text-mute tabular-nums">{total}</span>

@@ -121,6 +121,8 @@ export function App() {
       return undefined
     } finally {setBusy('')}
   }
+  /** Recarrega os dados da tela sem a mensagem global de sucesso (usado pelo assistente de salas). */
+  const refresh = () => setRevision(n => n + 1)
   /** Troca o perfil simulado: o servidor passa a reconhecer o novo ator pelo token, e os dados são recarregados. */
   async function switchActor(name: string) {
     setActor(name)
@@ -181,7 +183,7 @@ export function App() {
             approve={field => run('/approvals', {contract, field}, 'Registro da aprovação')}
             roles={roles} setActor={switchActor} nav={nav} openProcess={openProcess}/>}
           {page === 'processes' && <Processes revision={revision} busy={!!busy} run={run} docLink={docLink} remove={removeProcess}
-            selected={processId} select={setProcessId} openContract={openReview} roles={roles}/>}
+            selected={processId} select={setProcessId} openContract={openReview} roles={roles} refresh={refresh} today={demo.date || ''}/>}
           {page === 'knowledge' && <Knowledge revision={revision} sources={sources} docLink={docLink} busy={!!busy} remove={removeDocument}
             upload={async f => {
               const data = new FormData()

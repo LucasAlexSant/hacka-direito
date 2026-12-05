@@ -203,3 +203,13 @@ Criadas na fila como T018 e T019, nesta ordem. As duas dependem de T014.
 2. **Rotas, job, gravação e governança (T019).** As rotas `POST`, `GET` lista e `GET` por id da seção 5, a tabela `hearing_simulations`, `ai_ready` com 503, `only={"local"}` em sala secreta, `governance.record` ao final e o reaproveitamento pela `key`. `outdated` e `DELETE` ficam para a fase 3.
 
 A fase 3 (tela de resultado e histórico) começa depois de T019. Primeira tarefa dela: o botão "Simular audiência" com `waitForJob` e os quatro blocos da seção 6, item 4.
+
+## 10. Tarefas de executor da fase 3
+
+Criadas na fila em 2026-12-05, depois de T018 e T019 concluídas.
+
+1. **`outdated` e `DELETE` (T027, backend).** `outdated` no `GET` lista e no `GET` por id, pelo mesmo padrão das análises. `DELETE` com 403 e 404. Testes da seção 7, fase 3.
+2. **Botão e resultado (T028, frontend).** "Simular audiência" com `waitForJob`, o 503 abaixo do botão e os quatro blocos da seção 6, item 4. As fontes usam `docLink` para abrir a peça na seção citada. Não depende de T027.
+3. **Histórico (T029, frontend).** "Simulações anteriores" com o selo "Desatualizada" e "Apagar". Depende de T027 e T028.
+
+Depois da fase 3, decidir o item 4 da seção 4 de `ui-organizacao-informacao.md` (modo "Audiência" de Análises) e escrever os critérios da fase 4.

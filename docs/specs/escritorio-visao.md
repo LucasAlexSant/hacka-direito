@@ -137,6 +137,8 @@ Estas tarefas não foram criadas na fila nesta rodada, porque a T004 pede só o 
 
 Situação em 2026-12-05: as tarefas 1, 2 e 3 estão na fila como T015, T016 e T017. A agenda usa a faixa "próximos 5 dias úteis" (o mesmo horizonte da lista de salas) no lugar de "esta semana". As tarefas 4 e 5 ainda não foram criadas.
 
+Atualização em 2026-12-05 (planejador, rodada da madrugada): T025 e T026 estão concluídas. As tarefas seguintes estão na fila: pendências somadas no Início (onda 2, item 2), como T030 (backend) e T031 (frontend); "Próximos passos" virando propostas de tarefa (onda 2, item 3, lacuna L7), como T032. A parte de DataJud da L6 já existe em `tasks.from_movements`. A onda 3 começa pelo roteiro da audiência em DOCX (T033), que também é a fase 4 do simulador.
+
 Atualização em 2026-12-05: a tarefa 4 foi feita na T020. A tarefa 5 está na fila como T025, com a rota no detalhe da sala (`pendencias`, ao lado de `situation` e `readiness`). O bloco no Painel é a T026.
 
 1. Onda 1, item 2: `backend/app/tasks.py` (função `agenda`), a rota em `main.py` e `backend/tests/test_agenda.py`.

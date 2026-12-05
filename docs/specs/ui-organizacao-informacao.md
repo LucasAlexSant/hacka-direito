@@ -70,6 +70,10 @@ T021 e T022 mexem no estado da aba em `processes/index.tsx`. Rodam nessa ordem: 
 3. **Revisão.** Separar ações de análise e documentos gerados, e mostrar a troca de perfil num lugar só (seção 2.3).
 4. **Audiência em dois lugares.** Depois da fase 3 do simulador, decidir se o modo "Audiência" de Análises continua ou passa a apontar para o Simulador.
 
+Decisões de 2026-12-05:
+- Item 1: vira as T030 e T031. A lista de salas traz as pendências resumidas, e o Início mostra um card "Pendências". Peças não conferidas entram como um dos códigos (`peca_nao_conferida`), sem campo `unreviewed` à parte.
+- Item 4: o modo "Audiência" de Análises continua, porque é texto rápido com fontes e o backend o usa em `hearing.law_sources`. Quando ele estiver selecionado, a aba Análises mostra uma linha que aponta para o Simulador, aberto pelo mesmo caminho do botão "Preparar audiência" (T022). Isso vira a T034.
+
 ## 5. Critérios de aceite deste diagnóstico
 
 - Cada tela da T005 tem diagnóstico na seção 2.

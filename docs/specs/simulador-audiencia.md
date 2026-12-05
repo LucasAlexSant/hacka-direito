@@ -185,7 +185,15 @@ Entrega, cada item em uma tarefa:
 - Modo treino: o advogado responde às perguntas do juiz por escrito, e o juiz devolve só as lacunas da resposta, uma chamada por resposta.
 - Tese em rascunho: testar um texto livre (até 400 caracteres) sem cadastrá-lo no quadro.
 
-Os critérios de aceite da fase 4 serão escritos quando as fases 1 a 3 estiverem prontas.
+Critérios do roteiro em DOCX (escritos em 2026-12-05; ele só lê a simulação gravada na T019, por isso não espera a T029):
+- `GET /api/processes/{id}/hearing/simulations/{sim}/roteiro.docx` gera o arquivo por uma função nova de `exports.py`, sem chamar IA nem rede.
+- O documento tem o título "Roteiro de audiência", o número da sala, a data e as teses escolhidas. Depois vêm os quatro blocos da seção 6, item 4, com os mesmos títulos da tela.
+- Cada item cita as fontes: o título da peça para peças da sala e o texto `LEX-n` para fontes do acervo. Os itens `sem_fonte` vêm por último, com o aviso da seção 2.2. Um passo `indisponivel` aparece como "Etapa indisponível".
+- O rodapé diz que é uma simulação para treino e não um parecer. Em sala `synthetic`, diz também "Dados sintéticos".
+- Acesso pela regra de `room`: sem acesso, ou com simulação de outra sala, a resposta é 404. Com `status: "unavailable"`, a resposta é 409.
+- O teste abre o arquivo com `python-docx` e confere os quatro títulos e uma fonte citada.
+
+Os critérios do modo treino e da tese em rascunho serão escritos depois que a T029 entrar.
 
 ## 8. Tarefas de executor da fase 1
 
@@ -213,3 +221,11 @@ Criadas na fila em 2026-12-05, depois de T018 e T019 concluídas.
 3. **Histórico (T029, frontend).** "Simulações anteriores" com o selo "Desatualizada" e "Apagar". Depende de T027 e T028.
 
 Depois da fase 3, decidir o item 4 da seção 4 de `ui-organizacao-informacao.md` (modo "Audiência" de Análises) e escrever os critérios da fase 4.
+
+Situação em 2026-12-05: T028 está no branch. T027 e T029 voltaram para `todo`, porque o bloqueio foi de permissão do Bash e não de defeito. O código da T029 está no commit `fa53f10`, fora do branch, e pode ser reaplicado depois da T027. O item 4 de `ui-organizacao-informacao.md` foi decidido: ver lá.
+
+## 11. Tarefas de executor da fase 4
+
+1. **Roteiro em DOCX (T033, backend).** Rota e função de `exports.py` com os critérios da fase 4.
+2. **Botão "Baixar roteiro (DOCX)" (frontend).** Fica no resultado e em cada simulação anterior de `hearing.tsx`. Crie depois da T029 e da T033, porque as duas mexem no mesmo arquivo.
+3. **Modo treino** e **tese em rascunho.** Os critérios vêm depois da T029.

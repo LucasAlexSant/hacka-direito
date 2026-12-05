@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Check, Plus, Trash2 } from 'lucide-react'
 import { cn, day, type Row } from '../../lib/utils'
-import type { Run, Task } from '../../lib/types'
+import type { CaseDocument, DocLink, Run, Task } from '../../lib/types'
 import { Badge, Button, Disclosure, Field, Hint, IconButton, Select, SectionTitle, fieldClass } from '../../components/ui'
+import { PieceTag } from './CaseFiles'
 
 const enc = encodeURIComponent
 const originLabels: Record<Task['origin']['type'], string> = {
@@ -11,9 +12,17 @@ const originLabels: Record<Task['origin']['type'], string> = {
 
 /** Prazos e tarefas da sala. O servidor marca `overdue` e `soon` (até cinco dias úteis, com o calendário do tribunal);
  * a interface só mostra. Propostas do DataJud pedem o prazo antes de virar tarefa. */
-export function TasksPanel({item, tasks, run, busy}: {item: Row; tasks: Task[]; run: Run; busy: boolean}) {
+/** Valores iniciais do formulário de tarefa. */
+type Draft = {title: string; amount: string; unit: string}
+const blankDraft: Draft = {title: '', amount: '', unit: 'dias úteis'}
+
+export function TasksPanel({item, tasks, run, busy, pieces, docLink}: {item: Row; tasks: Task[]; run: Run; busy: boolean;
+  pieces: Map<string, CaseDocument>; docLink: DocLink}) {
   const base = '/processes/' + enc(item.id) + '/tasks'
-  const [adding, setAdding] = useState(false)
+  // Chave nova a cada abertura: o TaskForm recria os campos com o rascunho.
+  const [form, setForm] = useState<{key: number; draft: Draft} | null>(null)
+  const openForm = (draft: Draft) => setForm(f => ({key: (f?.key ?? 0) + 1, draft}))
+  const deadlines: Row[] = item.deadlines || []
   const proposals = tasks.filter(t => t.status === 'proposta')
   const open = tasks.filter(t => t.status === 'aberta')
   const closed = tasks.filter(t => t.status === 'concluída' || t.status === 'cancelada')
@@ -25,11 +34,13 @@ export function TasksPanel({item, tasks, run, busy}: {item: Row; tasks: Task[]; 
         <Hint>Com início e quantidade, o vencimento segue a contagem do CPC: dias úteis excluem o dia de início, respeitam o
           recesso de 20/12 a 20/1 e os feriados do tribunal. Em destaque: vencidas e as que vencem em até cinco dias úteis.</Hint>
       </div>
-      <Button size="sm" variant="secondary" disabled={busy} aria-expanded={adding} onClick={() => setAdding(o => !o)}>
+      <Button size="sm" variant="secondary" disabled={busy} aria-expanded={form !== null}
+        onClick={() => form ? setForm(null) : openForm(blankDraft)}>
         <Plus size={15} aria-hidden="true"/> Nova tarefa</Button>
     </div>
 
-    {adding && <TaskForm members={item.members || []} base={base} busy={busy} run={run} done={() => setAdding(false)}/>}
+    {form && <TaskForm key={form.key} initial={form.draft} members={item.members || []} base={base} busy={busy} run={run}
+      done={() => setForm(null)}/>}
 
     {proposals.length > 0 && <section aria-label="Propostas" className="space-y-3">
       <SectionTitle count={proposals.length}>Propostas</SectionTitle>
@@ -40,6 +51,20 @@ export function TasksPanel({item, tasks, run, busy}: {item: Row; tasks: Task[]; 
     <section aria-label="Tarefas abertas" className="space-y-3">
       {open.length ? <ul className="space-y-2.5">{open.map(task => <TaskRow key={task.id} task={task} busy={busy} run={run}/>)}</ul>
         : <Hint>Nenhuma tarefa aberta.</Hint>}
+    </section>
+
+    <section className="space-y-3">
+      <SectionTitle count={deadlines.length}>Mencionados nas peças (não calculados)</SectionTitle>
+      <Hint>Prazos citados no texto das peças. O sistema não conta o vencimento: confira a contagem antes de criar a tarefa.</Hint>
+      {deadlines.length ? <ul className="space-y-2.5">{deadlines.map((d, i) => <li key={i}
+        className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-line bg-paper p-4">
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <p className="text-sm font-semibold text-ink">{d.amount} {d.unit}</p>
+          <p className="text-sm leading-relaxed text-ink-2">{d.text}</p>
+          <PieceTag doc={d.document} pieces={pieces} docLink={docLink}/>
+        </div>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => openForm(draftOf(d))}>Criar tarefa</Button>
+      </li>)}</ul> : <Hint>Nenhum prazo citado nas peças.</Hint>}
     </section>
 
     {closed.length > 0 && <Disclosure summary={<span className="text-sm font-semibold text-ink">Concluídas e canceladas · {closed.length}</span>}>
@@ -118,12 +143,23 @@ function ProposalRow({task, busy, run}: {task: Task; busy: boolean; run: Run}) {
   </li>
 }
 
-function TaskForm({members, base, busy, run, done}: {members: string[]; base: string; busy: boolean; run: Run; done: () => void}) {
-  const [title, setTitle] = useState('')
+/** Rascunho para um prazo citado na peça. Quantidade e unidade só entram quando o formulário as tem (dias úteis
+ * ou corridos). "Dias" sem qualificação vira dias úteis, o padrão de prazos processuais (CPC, art. 219). */
+function draftOf(d: Row): Draft {
+  const unit = String(d.unit).replace(/\s+/g, ' ')
+  const title = `Prazo de ${d.amount} ${unit}`.slice(0, 200)
+  if (/corrido/.test(unit)) return {title, amount: String(d.amount), unit: 'dias corridos'}
+  if (/útil/.test(unit) || /^dias?$/.test(unit)) return {title, amount: String(d.amount), unit: 'dias úteis'}
+  return {...blankDraft, title}
+}
+
+function TaskForm({members, base, busy, run, done, initial}: {members: string[]; base: string; busy: boolean; run: Run;
+  done: () => void; initial: Draft}) {
+  const [title, setTitle] = useState(initial.title)
   const [kind, setKind] = useState('prazo')
   const [start, setStart] = useState('')
-  const [amount, setAmount] = useState('')
-  const [unit, setUnit] = useState('dias úteis')
+  const [amount, setAmount] = useState(initial.amount)
+  const [unit, setUnit] = useState(initial.unit)
   const [owner, setOwner] = useState('')
 
   async function save() {

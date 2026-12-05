@@ -352,7 +352,7 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
     revision={revision} busy={busy} run={run}/>
   else if (tab === 'analises') panel = <AnalysisPanel item={item} revision={revision} docLink={docLink} view={analysisView}
     setView={setAnalysisView} request={request} check={check} runCheck={runCheck}/>
-  else if (tab === 'prazos') panel = <TasksPanel item={item} tasks={tasks} run={run} busy={busy}/>
+  else if (tab === 'prazos') panel = <TasksPanel item={item} tasks={tasks} run={run} busy={busy} pieces={pieces} docLink={docLink}/>
   else if (tab === 'fundamentos') panel = <LawPanel item={item} pieces={pieces} docLink={docLink}/>
   else panel = <RelationsPanel item={item} revision={revision} docLink={docLink} openContract={openContract} select={select}/>
 

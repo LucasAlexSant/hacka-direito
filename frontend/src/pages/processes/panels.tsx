@@ -1,15 +1,13 @@
 import { useState } from 'react'
 import { motion } from 'motion/react'
-import { ArrowRight, CalendarClock, Check, RefreshCw, ShieldCheck, Sparkles, TriangleAlert } from 'lucide-react'
-import { analysisModes, checkOrder, checkTone, lawState, verdictTone } from '../../lib/catalog'
-import { cn, day, initials, percent, plural, type Row } from '../../lib/utils'
-import type { Analysis, CaseDocument, DocLink, Run, Tone } from '../../lib/types'
-import { LegalAlert } from '../../components/Legal'
+import { RefreshCw, ShieldCheck, Sparkles, TriangleAlert } from 'lucide-react'
+import { checkOrder, checkTone, lawState, verdictTone } from '../../lib/catalog'
+import { cn, percent, plural, type Row } from '../../lib/utils'
+import type { Analysis, CaseDocument, DocLink, Tone } from '../../lib/types'
 import { Badge, Block, Button, Hint, Notice, SectionTitle, Segmented } from '../../components/ui'
 import { NetworkView } from '../Graph'
 import { PieceTag } from './CaseFiles'
 import { AnalysesPanel } from './analyses'
-import { NotesPanel } from './notes'
 
 const chipClass = (state: string) => cn('inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset',
   state === 'bad' ? 'bg-danger-soft text-danger ring-danger-line' : state === 'warn' ? 'bg-warn-soft text-warn ring-warn-line' : 'bg-sunk text-ink-2 ring-line')
@@ -17,80 +15,14 @@ const chipClass = (state: string) => cn('inline-flex items-center gap-1.5 rounde
 /** Norma com artigo fora de vigência ou não localizado no acervo. */
 export const hasProblem = (n: Row) => n.revogada || n.articles.some((a: Row) => a.state !== 'localizado')
 
-export function PartyColumn({label, parties}: {label: string; parties: Row[]}) {
-  return <div className="min-w-0 rounded-xl bg-sunk/60 p-4 ring-1 ring-line">
-    <p className="text-[11px] font-semibold tracking-[.16em] text-mute uppercase">{label}</p>
-    {parties.length ? <ul className="mt-3 space-y-3">{parties.map(p => <li key={p.name} className="flex min-w-0 items-center gap-3">
-      <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full bg-brand-soft text-xs font-semibold text-brand">{initials(p.name)}</span>
-      <div className="min-w-0">
-        <p className="truncate font-semibold text-ink">{p.name}</p>
-        <p className="truncate text-xs text-mute">{[p.role, p.cnpj && 'CNPJ ' + p.cnpj,
-          p.entity && (p.entity_type === 'Supplier' ? 'fornecedor no grafo' : 'organização no grafo')].filter(Boolean).join(' · ')}</p>
-      </div>
-    </li>)}</ul> : <p className="mt-3 text-sm text-mute">Não identificado</p>}
-  </div>
-}
-
-export function OverviewPanel({item, pieces, docLink, openContract, analyze, openAnalysis, revision, run}: {item: Row;
-  pieces: Map<string, CaseDocument>; docLink: DocLink; openContract: (id: string) => void; analyze: (mode: string) => void;
-  openAnalysis: () => void; revision: number; run: Run}) {
-  const [allAlerts, setAllAlerts] = useState(false)
-  const alerts: Row[] = item.alerts || []
-  const requests: Row[] = item.requests || []
-  const deadlines: Row[] = item.deadlines || []
-  return <div className="space-y-8">
-    {!item.corpus && <Notice tone="warn" icon={<TriangleAlert size={16}/>}>
-      Acervo normativo não importado: as citações foram extraídas, mas não conferidas. Rode <code className="font-mono text-[0.9em]">scripts/importar-leis</code> para verificá-las.</Notice>}
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-brand-soft/60 p-4 ring-1 ring-brand/10">
-      <p className="flex items-center gap-2.5 text-sm font-semibold text-brand"><Sparkles size={17} aria-hidden="true"/>Análise com IA</p>
-      <div className="flex flex-wrap items-center gap-2">
-        {analysisModes.slice(0, 2).map(([value, label]) => <Button key={value} size="sm" onClick={() => analyze(value)}>{label}</Button>)}
-        <Button size="sm" variant="link" onClick={openAnalysis}>Todas as análises <ArrowRight size={14} aria-hidden="true"/></Button>
-      </div>
-    </div>
-    <div className="space-y-3">
-      <SectionTitle icon={<TriangleAlert size={16}/>} count={alerts.length}>Exige atenção</SectionTitle>
-      {alerts.length ? <div className="space-y-3">
-        {(allAlerts ? alerts : alerts.slice(0, 3)).map((a, i) => <LegalAlert key={i} alert={a} docLink={docLink}
-          document={a.documents?.[0]} openContract={openContract}
-          origin={<PieceTag doc={a.documents?.[0]} section={a.section} pieces={pieces} docLink={docLink}/>}/>)}
-        {alerts.length > 3 && <Button variant="link" onClick={() => setAllAlerts(!allAlerts)}>
-          {allAlerts ? 'Mostrar menos' : `Mostrar mais ${plural(alerts.length - 3, 'alerta', 'alertas')}`}</Button>}
-      </div> : <Notice tone="ok" icon={<Check size={16}/>}>Nenhum alerta: as citações conferidas estão vigentes.</Notice>}
-    </div>
-    <div className="grid gap-8 lg:grid-cols-2">
-      <div className="space-y-3">
-        <SectionTitle count={requests.length}>Pedidos</SectionTitle>
-        {requests.length ? <ol className="space-y-2.5">{requests.map((r, i) => <li key={i}
-          className="flex gap-3 rounded-xl bg-sunk/70 px-4 py-3 text-sm leading-relaxed text-ink-2 ring-1 ring-line">
-          <span className="mt-px grid size-5 shrink-0 place-items-center rounded-md bg-paper font-mono text-[11px] font-semibold text-brand ring-1 ring-line">{i + 1}</span>
-          <span className="min-w-0 flex-1">{r.text}</span>
-          <PieceTag doc={r.document} pieces={pieces} docLink={docLink}/>
-        </li>)}</ol> : <Hint>Nenhum pedido enumerado nas peças.</Hint>}
-      </div>
-      <div className="space-y-3">
-        <SectionTitle hint={deadlines.length ? 'Confirme a contagem no sistema do tribunal.' : undefined}>Prazos mencionados</SectionTitle>
-        {deadlines.length ? <ul className="space-y-2.5">{deadlines.map((d, i) => <li key={i}
-          className="flex gap-3 rounded-xl border border-warn-line bg-warn-soft/60 px-4 py-3">
-          <CalendarClock size={17} aria-hidden="true" className="mt-0.5 shrink-0 text-warn"/>
-          <div className="min-w-0 flex-1">
-            <p className="font-semibold text-ink">{d.amount} {d.unit}</p>
-            <p className="text-sm leading-relaxed text-ink-2">{d.text}</p>
-            <div className="mt-2"><PieceTag doc={d.document} pieces={pieces} docLink={docLink}/></div>
-          </div>
-        </li>)}</ul> : <Hint>Nenhum prazo mencionado.</Hint>}
-      </div>
-    </div>
-    <NotesPanel item={item} revision={revision} run={run} pieces={pieces}/>
-  </div>
-}
-
 export function LawPanel({item, pieces, docLink}: {item: Row; pieces: Map<string, CaseDocument>; docLink: DocLink}) {
   const [filter, setFilter] = useState<'todas' | 'problemas'>('todas')
   const norms: Row[] = item.norms || []
   const precedents: Row[] = item.precedents || []
   const issues = norms.filter(hasProblem).length + precedents.filter(p => p.status === 'cancelada').length
   return <div className="space-y-5">
+    {!item.corpus && <Notice tone="warn" icon={<TriangleAlert size={16}/>}>
+      Acervo normativo não importado: as citações foram extraídas, mas não conferidas. Rode <code className="font-mono text-[0.9em]">scripts/importar-leis</code> para verificá-las.</Notice>}
     <div className="flex flex-wrap items-center justify-between gap-3">
       <Segmented label="Filtrar citações" value={filter} onChange={v => setFilter(v as 'todas' | 'problemas')}
         options={[['todas', 'Todas', norms.length + precedents.length], ['problemas', 'Com problema', issues]]}/>
@@ -131,23 +63,6 @@ export function LawPanel({item, pieces, docLink}: {item: Row; pieces: Map<string
     {item.unresolved?.length > 0 && <Notice tone="warn">Citações sem correspondência no acervo: {item.unresolved.map((u: Row) => u.text).join(', ')}.</Notice>}
     {!norms.length && !precedents.length && <Hint>Nenhuma lei ou precedente conferido nas peças.</Hint>}
   </div>
-}
-
-export function TimelinePanel({item, pieces, docLink}: {item: Row; pieces: Map<string, CaseDocument>; docLink: DocLink}) {
-  const events: Row[] = item.timeline || []
-  if (!events.length) return <Hint>Nenhuma data identificada nas peças.</Hint>
-  return <ol className="relative ml-2 space-y-6 border-l border-line pl-7">
-    {events.map((t, i) => <motion.li key={i} initial={{opacity: 0, x: -4}} animate={{opacity: 1, x: 0}}
-      transition={{delay: Math.min(i, 12) * 0.04}} className="relative">
-      <span aria-hidden="true" className="absolute -left-[34px] top-1.5 size-2.5 rounded-full bg-brand ring-4 ring-paper"/>
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="text-xs font-semibold tracking-wide text-mute tabular-nums">{day(t.date)}</p>
-        {t.document ? <PieceTag doc={t.document} pieces={pieces} docLink={docLink}/>
-          : <Badge tone="muted">{t.source === 'datajud' ? 'DataJud' : t.source}</Badge>}
-      </div>
-      <p className="mt-1 text-[15px] leading-relaxed text-ink">{t.text}</p>
-    </motion.li>)}
-  </ol>
 }
 
 export function RelationsPanel({item, revision, docLink, openContract, select}: {item: Row; revision: number; docLink: DocLink;

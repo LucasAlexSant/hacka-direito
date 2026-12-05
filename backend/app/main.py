@@ -1369,6 +1369,20 @@ def create_app(db=engine, corpus=None):
         return Response(body, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         headers={"Content-Disposition": f'attachment; filename="quadro-{id}.docx"'})
 
+    @app.get("/api/processes/{id}/relatorio.docx", tags=["Processos"])
+    def process_report_docx(id: str, actor: auth.Actor):
+        """Relatório da sala em DOCX: ficha, situação, prazos abertos e pendências, lidos de `processes.situation`,
+        `processes.pendencias` e `tasks.tasks_of`. Não chama IA nem rede. Sala sem acesso ou inexistente: 404."""
+        with session() as s:
+            record = room(s, id, actor)
+            situated = cases.situation(s, record)
+            pendings = cases.pendencias(s, record)
+            tasks = tasklib.tasks_of(s, record)
+        names = {member: info[0] for member, info in ROLES.items()}
+        body = exports.room_report(record, situated, pendings, tasks, names, today())
+        return Response(body, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        headers={"Content-Disposition": f'attachment; filename="relatorio-{id}.docx"'})
+
     @app.post("/api/processes/{id}/arguments", tags=["Processos"], status_code=201)
     def create_argument(id: str, data: ArgumentIn, actor: auth.Actor):
         """Tese cadastrada à mão. Já nasce confirmada e entra no grafo."""

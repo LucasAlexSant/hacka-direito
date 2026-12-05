@@ -7,6 +7,8 @@
   com as fontes de cada item. Lê só a simulação: não chama IA nem rede.
 - Quadro de teses: o quadro da sala (`arguments.board`), com colunas por lado do cliente ou teses por polo, citações,
   provas e motivos. Lê só o quadro: não chama IA nem rede.
+- Relatório da sala: ficha, situação, prazos abertos e pendências da sala, lidos de `processes.situation`,
+  `processes.pendencias` e `tasks.tasks_of`. Não chama IA nem rede.
 
 Os textos saem do registro da revisão, não de nova geração. Os documentos são rascunhos para o responsável:
 não substituem a análise jurídica nem a assinatura.
@@ -238,4 +240,97 @@ def theses_board(room, board, titles, reference_date):
     footer = document.sections[0].footer
     footer.is_linked_to_previous = False
     footer.paragraphs[0].text = " ".join([BOARD_FOOTER, *([SYNTHETIC] if room.get("synthetic") else [])])
+    return _bytes(document)
+
+
+REPORT_FOOTER = "Rascunho para revisão do advogado. Não substitui a análise jurídica."
+REPORT_EMPTY = "Nada pendente."
+PARTY_SIDES = ("Polo ativo", "Polo passivo")
+
+
+def _br(iso):
+    """Data ISO (AAAA-MM-DD) em dd/mm/aaaa."""
+    return "/".join(reversed(iso.split("-")))
+
+
+def _parties(document, parties):
+    """Partes por polo: os dois polos do processo primeiro, depois qualquer outro polo presente."""
+    sides = [*PARTY_SIDES, *dict.fromkeys(p.get("side") for p in parties if p.get("side") not in PARTY_SIDES)]
+    for side in sides:
+        names = [p["name"] + (" (cliente)" if p.get("client") else "") for p in parties if p.get("side") == side]
+        document.add_paragraph(f"{side}: {'; '.join(names) + '.' if names else 'nenhuma parte cadastrada.'}")
+
+
+def _situation(document, situated):
+    """Faixa de situação: o que `processes.situation` devolve, em frases."""
+    document.add_paragraph(f"Fase: {situated.get('phase') or 'não definida'}.")
+    hint = situated.get("phase_hint")
+    if hint:
+        document.add_paragraph(f"Sugestão de fase: {hint['phase']}. {hint['reason']}.")
+    task = situated.get("next_task")
+    if task:
+        late = " (vencido)" if task.get("overdue") else ""
+        document.add_paragraph(f"Próximo prazo: {task['title']}, vencimento {_br(task['due'])}{late}.")
+    else:
+        document.add_paragraph("Próximo prazo: nenhum em curso.")
+    last = situated.get("last_event")
+    if last:
+        document.add_paragraph(f"Último andamento: {_br(last['date'])} · {last['text']}.")
+    else:
+        document.add_paragraph("Último andamento: nenhum registrado.")
+    theses = situated.get("theses")
+    if theses:
+        document.add_paragraph(f"Teses: a favor {theses['favor']}, contra {theses['contra']}, sem resposta "
+                               f"{theses['sem_resposta']}, em disputa {theses['em_disputa']}.")
+    else:
+        document.add_paragraph("Teses: defina o lado do cliente para contar as colunas.")
+    proposals = situated["proposals"]
+    document.add_paragraph(f"Propostas a confirmar: {proposals['tasks']} tarefa(s) e {proposals['arguments']} tese(s).")
+
+
+def _open_tasks(document, tasks, names):
+    """Tarefas abertas, na ordem de `tasks.tasks_of` (por vencimento). Cada uma com data e responsável."""
+    open_tasks = [t for t in tasks if t.get("status") == "aberta"]
+    if not open_tasks:
+        document.add_paragraph(REPORT_EMPTY)
+    for task in open_tasks:
+        due = _br(task["due"]) if task.get("due") else "sem vencimento"
+        late = " (vencido)" if task.get("overdue") else ""
+        owner = task.get("owner")
+        who = names.get(owner, owner) if owner else "sem responsável"
+        document.add_paragraph(f"{due}{late}: {task['title']}. Responsável: {who}.", style="List Bullet")
+
+
+def _pendencias(document, pendencias):
+    """Pendências da sala: rótulo e contagem, como em `processes.pendencias`."""
+    if not pendencias:
+        document.add_paragraph(REPORT_EMPTY)
+    for item in pendencias:
+        document.add_paragraph(f"{item['label']}: {item['count']}.", style="List Bullet")
+
+
+def room_report(room, situated, pendencias, tasks, names, reference_date):
+    """Relatório da sala com quatro seções: Ficha, Situação, Prazos abertos e Pendências. Os dados vêm de
+    `processes.situation`, `processes.pendencias` e `tasks.tasks_of`; `names` mapeia o ID do responsável ao nome.
+    Seção sem itens mostra 'Nada pendente.'. Rodapé: rascunho; em sala sintética, também 'Dados sintéticos.'"""
+    document = Document()
+    document.add_heading("Relatório da sala", level=1)
+    document.add_paragraph(f"Sala {room.get('number') or 'sem número CNJ'} · {room.get('title', '')}.")
+    client = (room.get("client") or {}).get("side")
+    document.add_paragraph(f"Data: {_br(reference_date)}. Lado do cliente: {client or 'não definido'}.")
+    document.add_heading("Ficha", level=2)
+    classe = room.get("classe") or (room.get("profile") or {}).get("classe")
+    document.add_paragraph(f"Classe: {classe or 'não informada'}.")
+    document.add_paragraph(f"Tribunal: {room.get('court') or 'não informado'}.")
+    _parties(document, room.get("parties") or [])
+    document.add_heading("Situação", level=2)
+    _situation(document, situated)
+    document.add_heading("Prazos abertos", level=2)
+    _open_tasks(document, tasks, names)
+    document.add_heading("Pendências", level=2)
+    _pendencias(document, pendencias)
+
+    footer = document.sections[0].footer
+    footer.is_linked_to_previous = False
+    footer.paragraphs[0].text = " ".join([REPORT_FOOTER, *([SYNTHETIC] if room.get("synthetic") else [])])
     return _bytes(document)

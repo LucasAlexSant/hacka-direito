@@ -178,9 +178,10 @@ export function Field({label, children, className}: {label: string; children: Re
   return <label className={cn('grid gap-1.5 text-sm font-medium text-ink-2', className)}>{label}{children}</label>
 }
 
-export function Disclosure({summary, children, className, onToggle}: {summary: ReactNode; children: ReactNode;
-  className?: string; onToggle?: (open: boolean) => void}) {
-  return <details className={cn('group rounded-2xl bg-paper ring-1 ring-line', className)}
+/** `open` é controlado só quando vem definido: ao mudar, o bloco abre ou fecha; sem ele, a pessoa decide. */
+export function Disclosure({summary, children, className, open, onToggle}: {summary: ReactNode; children: ReactNode;
+  className?: string; open?: boolean; onToggle?: (open: boolean) => void}) {
+  return <details className={cn('group rounded-2xl bg-paper ring-1 ring-line', className)} open={open}
     onToggle={e => onToggle?.(e.currentTarget.open)}>
     <summary className="flex list-none items-center justify-between gap-3 rounded-2xl px-5 py-3.5 text-[15px] font-semibold text-ink transition-colors hover:bg-sunk [&::-webkit-details-marker]:hidden group-open:rounded-b-none group-open:border-b group-open:border-line">
       {summary}<ChevronDown size={17} aria-hidden="true" className="shrink-0 text-mute transition-transform duration-200 group-open:rotate-180"/>

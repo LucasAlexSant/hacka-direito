@@ -1,19 +1,20 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { motion } from 'motion/react'
 import { BadgeCheck, FileSearch, Network, Plus, Search, Sparkles, TriangleAlert, UploadCloud, type LucideIcon } from 'lucide-react'
 import { api, currentProfile, useData, useDataState, waitForJob } from '../../lib/api'
 import { cn, type Row } from '../../lib/utils'
 import type { Analysis, CaseDocument, DocLink, Run, Task } from '../../lib/types'
-import { Badge, Button, Hint, Notice, PageHeader, Skeleton, Stat, Tabs, fieldClass } from '../../components/ui'
+import { Badge, Button, Disclosure, Hint, Notice, PageHeader, Skeleton, Tabs, fieldClass } from '../../components/ui'
 import { CaseFiles } from './CaseFiles'
 import { NewRoomWizard, emptyWizard, type WizardDraft } from './NewRoomWizard'
-import { ChatPanel } from './chat'
 import { TasksPanel } from './tasks'
 import { FilePicker } from './AttachDocument'
 import { ArgumentsPanel } from './arguments'
+import { AndamentoPanel } from './andamento'
 import { aiReady, extractable, extractTheses, type Progress } from './extraction'
 import { RoomHeader } from './RoomHeader'
-import { AnalysisPanel, LawPanel, PartyColumn, RelationsPanel, TimelinePanel, hasProblem } from './panels'
+import { SituationStrip } from './SituationStrip'
+import { AnalysisPanel, LawPanel, RelationsPanel, hasProblem } from './panels'
 import { OverviewPanel } from './overview'
 import { EditProfile } from './EditProfile'
 import { PieceDrawer } from './PieceDrawer'
@@ -219,12 +220,28 @@ function DetailSkeleton() {
   </div>
 }
 
+/** Verdadeiro a partir de `xl` (1280 px): a coluna Autos fica ao lado das abas. Abaixo disso, vira um bloco recolhível. */
+function useWide() {
+  const query = '(min-width: 1280px)'
+  const [wide, setWide] = useState(() => window.matchMedia(query).matches)
+  useEffect(() => {
+    const media = window.matchMedia(query)
+    const sync = () => setWide(media.matches)
+    media.addEventListener('change', sync)
+    return () => media.removeEventListener('change', sync)
+  }, [])
+  return wide
+}
+
 function ProcessDetail({item, revision, busy, roles, run, docLink, select, openContract, remove, extract, summarize,
   afterAttach, progress, extractedAt, refresh}: {item: Row; revision: number; busy: boolean; roles: Record<string, string[]>; run: Run;
   docLink: DocLink; select: (id: string) => void; openContract: (id: string) => void; remove: (id: string) => void;
   extract: (processId: string, doc: string) => void; summarize: (processId: string, doc: string) => void;
   afterAttach: (processId: string, detail: Row) => void; progress: Record<string, Progress>; extractedAt: number; refresh: () => void}) {
-  const [tab, setTab] = useState('overview')
+  /** Aba aberta. Fica aqui, então dura enquanto a sala está na tela; `key={id}` em `Processes` recria este componente
+   * ao trocar de sala, e a aba volta ao Painel. */
+  const [tab, setTab] = useState('painel')
+  const wide = useWide()
   const [analysisView, setAnalysisView] = useState<'ai' | 'consistency'>('ai')
   const [request, setRequest] = useState<{mode: string; at: number} | null>(null)
   const [check, setCheck] = useState<Analysis>(item.consistency ? {result: item.consistency} : {})
@@ -236,19 +253,13 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
   const [failures, setFailures] = useState<string[]>([])
   const pieces = useMemo(() => new Map<string, CaseDocument>((item.case_documents || []).map((d: CaseDocument) => [d.id, d] as const)),
     [item.case_documents])
-  const parties: Row[] = item.parties || []
-  const alerts: Row[] = item.alerts || []
-  const critical = alerts.filter(a => a.level === 'alta').length
   const norms: Row[] = item.norms || []
   const precedents: Row[] = item.precedents || []
-  const contracts: Row[] = item.contract_links || []
-  const timeline: Row[] = item.timeline || []
   const issues = norms.filter(hasProblem).length + precedents.filter(p => p.status === 'cancelada').length
-  const side = (active: boolean) => parties.filter(p => (p.side === 'Polo ativo') === active)
 
-  /** Botões da Resumo: abrem a aba Análises e geram o modo escolhido com todas as peças. */
+  /** Botões do Painel: abrem a aba Análises e geram o modo escolhido com todas as peças. */
   function analyze(value: string) {
-    setTab('analysis'); setAnalysisView('ai'); setRequest({mode: value, at: Date.now()})
+    setTab('analises'); setAnalysisView('ai'); setRequest({mode: value, at: Date.now()})
   }
   async function runCheck() {
     setCheck(c => ({...c, loading: true, error: undefined}))
@@ -265,8 +276,8 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
   const nextUnreviewed = openedDoc ? (docs.find(d => !d.reviewed && d.id !== openedDoc.id) ?? null) : null
   /** Abre a gaveta "Editar ficha"; `section` leva a rolagem até o bloco pedido. */
   const edit = (section?: string) => setEditing({section})
-  /** Abas citadas pelo painel. Os ids novos apontam para as abas atuais até a T009 trocar as abas. */
-  const go = (id: string) => setTab(({prazos: 'tasks', teses: 'arguments', analises: 'analysis'} as Record<string, string>)[id] ?? id)
+  /** Abre uma aba pelo id: painel, andamento, teses, analises, prazos, fundamentos ou relacoes. */
+  const go = (id: string) => setTab(id)
   /** Anexa vários arquivos, um por vez: a falha de um arquivo não para os outros. Depois extrai as teses das peças de polo. */
   async function attach(files: File[]) {
     setAttaching(true)
@@ -298,35 +309,35 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
   }
 
   const openTasks = tasks.filter(task => task.status === 'aberta')
-  const overdue = openTasks.filter(task => task.overdue).length
-  const soonTasks = openTasks.filter(task => task.soon && !task.overdue).length
-  const proposals = tasks.filter(task => task.status === 'proposta').length
-  const kpis: {label: string; value: number; note: string; tone: 'red' | 'amber' | 'green' | 'muted'; tab: string}[] = [
-    {label: 'Alertas', value: alerts.length, tone: critical ? 'red' : alerts.length ? 'amber' : 'green', tab: 'overview',
-      note: critical ? `${critical} ${critical === 1 ? 'crítico' : 'críticos'}` : alerts.length ? 'sem crítico' : 'nenhum'},
-    {label: 'Leis e precedentes', value: norms.length + precedents.length, tone: issues ? 'amber' : 'green', tab: 'law',
-      note: issues ? `${issues} com problema` : 'todas conferidas'},
-    {label: 'Prazos', value: openTasks.length, tone: overdue ? 'red' : soonTasks ? 'amber' : 'muted', tab: 'tasks',
-      note: overdue ? `${overdue} vencida${overdue === 1 ? '' : 's'}` : soonTasks ? `${soonTasks} em até 5 dias úteis`
-        : proposals ? `${proposals} ${proposals === 1 ? 'proposta' : 'propostas'}` : 'nenhum vencendo'},
-    {label: 'Contratos', value: contracts.length, tone: 'muted', tab: 'relations', note: contracts.length ? 'ligados no grafo' : 'nenhum ligado'},
-  ]
-  const tabs: [string, string, number?][] = [['overview', 'Resumo'], ['analysis', 'Análises'], ['chat', 'Chat'], ['arguments', 'Argumentos'],
-    ['tasks', 'Prazos', openTasks.length], ['law', 'Leis e precedentes', norms.length + precedents.length],
-    ['timeline', 'Cronologia', timeline.length], ['relations', 'Relações', contracts.length]]
+  const theses = item.situation?.theses
+  const thesesTotal = theses ? theses.favor + theses.contra + theses.sem_resposta + theses.em_disputa : 0
+  const unreviewed = docs.filter(d => !d.reviewed).length
+  // Contadores das abas (spec 5.4): teses sem resposta ou o total; fundamentos com problema ou o total.
+  const tabs: [string, string, number?][] = [['painel', 'Painel'], ['andamento', 'Andamento', docs.length],
+    ['teses', 'Teses', theses ? theses.sem_resposta || thesesTotal : undefined], ['analises', 'Análises'],
+    ['prazos', 'Prazos', openTasks.length], ['fundamentos', 'Fundamentos', issues || norms.length + precedents.length],
+    ['relacoes', 'Relações']]
+  /** Coluna Autos: fica ao lado das abas em `xl` e, abaixo disso, vira um bloco recolhível acima das abas. */
+  const autos = <>
+    {failures.length > 0 && <Notice tone="danger" role="alert" onClose={() => setFailures([])}>
+      {failures.length === 1 ? 'Uma peça não foi anexada:' : `${failures.length} peças não foram anexadas:`}
+      <ul className="mt-1 list-disc pl-5">{failures.map((text, i) => <li key={i}>{text}</li>)}</ul>
+    </Notice>}
+    <CaseFiles documents={docs} busy={busy || attaching} fresh={fresh} attach={attach} openPiece={id => setOpenDoc(id)}/>
+  </>
 
   let panel: ReactNode
-  if (tab === 'overview') panel = <OverviewPanel item={item} tasks={tasks} pieces={pieces} docLink={docLink} revision={revision}
+  if (tab === 'painel') panel = <OverviewPanel item={item} tasks={tasks} pieces={pieces} docLink={docLink} revision={revision}
     busy={busy} run={run} roles={roles} go={go} analyze={analyze} edit={edit} attach={attach} openPiece={id => setOpenDoc(id)}
     openContract={openContract}/>
-  else if (tab === 'analysis') panel = <AnalysisPanel item={item} revision={revision} docLink={docLink} view={analysisView}
-    setView={setAnalysisView} request={request} check={check} runCheck={runCheck}/>
-  else if (tab === 'chat') panel = <ChatPanel item={item} revision={revision} docLink={docLink}/>
-  else if (tab === 'tasks') panel = <TasksPanel item={item} tasks={tasks} run={run} busy={busy}/>
-  else if (tab === 'arguments') panel = <ArgumentsPanel key={extractedAt} item={item} pieces={pieces} docLink={docLink}
+  else if (tab === 'andamento') panel = <AndamentoPanel item={item} tasks={tasks} pieces={pieces} docLink={docLink}
+    openPiece={id => setOpenDoc(id)}/>
+  else if (tab === 'teses') panel = <ArgumentsPanel key={extractedAt} item={item} pieces={pieces} docLink={docLink}
     revision={revision} busy={busy} run={run}/>
-  else if (tab === 'law') panel = <LawPanel item={item} pieces={pieces} docLink={docLink}/>
-  else if (tab === 'timeline') panel = <TimelinePanel item={item} pieces={pieces} docLink={docLink}/>
+  else if (tab === 'analises') panel = <AnalysisPanel item={item} revision={revision} docLink={docLink} view={analysisView}
+    setView={setAnalysisView} request={request} check={check} runCheck={runCheck}/>
+  else if (tab === 'prazos') panel = <TasksPanel item={item} tasks={tasks} run={run} busy={busy}/>
+  else if (tab === 'fundamentos') panel = <LawPanel item={item} pieces={pieces} docLink={docLink}/>
   else panel = <RelationsPanel item={item} revision={revision} docLink={docLink} openContract={openContract} select={select}/>
 
   return <article aria-labelledby="process-title" className="min-w-0 space-y-5">
@@ -334,35 +345,24 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
       <div className="space-y-6 p-6 md:p-7">
         <RoomHeader item={item} revision={revision} busy={busy} run={run} remove={() => remove(item.id)} docLink={docLink}
           pieces={pieces} edit={edit}/>
-        <div className="grid items-stretch gap-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-          <PartyColumn label="Polo ativo" parties={side(true)}/>
-          <span aria-hidden="true" className="hidden place-self-center font-display text-2xl text-faint md:block">×</span>
-          <PartyColumn label="Polo passivo" parties={side(false)}/>
-        </div>
       </div>
-      <div className="grid grid-cols-2 border-t border-line md:grid-cols-4">
-        {kpis.map((k, i) => <div key={k.label} className={cn('border-line', i % 2 === 1 && 'border-l', i > 0 && 'md:border-l', i >= 2 && 'border-t md:border-t-0')}>
-          <Stat label={k.label} value={k.value} note={k.note} tone={k.tone} onClick={() => setTab(k.tab)}/>
-        </div>)}
-      </div>
+      <SituationStrip item={item} run={run} busy={busy} go={go} edit={edit}/>
     </section>
 
     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
-      <section className="min-w-0 overflow-hidden rounded-2xl bg-paper shadow-card ring-1 ring-line">
-        <Tabs tabs={tabs} value={tab} onChange={setTab} label="Seções do processo"/>
-        <div role="tabpanel" id={'panel-' + tab} aria-labelledby={'tab-' + tab} className="min-w-0 p-6 md:p-7">
-          <motion.div key={tab} initial={{opacity: 0, y: 6}} animate={{opacity: 1, y: 0}} transition={{duration: 0.2, ease: [0.2, 0.7, 0.2, 1]}}>
-            {panel}
-          </motion.div>
-        </div>
-      </section>
-      <div className="space-y-3 xl:sticky xl:top-24">
-        {failures.length > 0 && <Notice tone="danger" role="alert" onClose={() => setFailures([])}>
-          {failures.length === 1 ? 'Uma peça não foi anexada:' : `${failures.length} peças não foram anexadas:`}
-          <ul className="mt-1 list-disc pl-5">{failures.map((text, i) => <li key={i}>{text}</li>)}</ul>
-        </Notice>}
-        <CaseFiles documents={docs} busy={busy || attaching} fresh={fresh} attach={attach} openPiece={id => setOpenDoc(id)}/>
+      <div className="min-w-0 space-y-4">
+        {!wide && <Disclosure summary={<span>Autos · {docs.length} {docs.length === 1 ? 'peça' : 'peças'}</span>}
+          open={unreviewed > 0}>{autos}</Disclosure>}
+        <section className="min-w-0 overflow-hidden rounded-2xl bg-paper shadow-card ring-1 ring-line">
+          <Tabs tabs={tabs} value={tab} onChange={setTab} label="Seções do processo"/>
+          <div role="tabpanel" id={'panel-' + tab} aria-labelledby={'tab-' + tab} className="min-w-0 p-6 md:p-7">
+            <motion.div key={tab} initial={{opacity: 0, y: 6}} animate={{opacity: 1, y: 0}} transition={{duration: 0.2, ease: [0.2, 0.7, 0.2, 1]}}>
+              {panel}
+            </motion.div>
+          </div>
+        </section>
       </div>
+      {wide && <aside className="min-w-0 space-y-3 xl:sticky xl:top-24">{autos}</aside>}
     </div>
     {editing && <EditProfile item={item} roles={roles} revision={revision} today={item.today || ''} section={editing.section}
       refresh={refresh} close={() => setEditing(null)}/>}

@@ -29,7 +29,7 @@ export type Situation = {phase: string | null; phase_hint: {phase: string; reaso
   theses: Record<Column, number> | null; proposals: {tasks: number; arguments: number}}
 export type Readiness = {done: number; total: number; items: {key: string; label: string; done: boolean}[]}
 export type CaseDocument = {id: string; title: string; piece: string; side: Side | null; filed: string | null
-  format: string; pages: number | null; chars: number; alerts: number; synthetic?: boolean
+  format: string; pages: number | null; chars: number; alerts: number; synthetic?: boolean; reviewed: boolean
   summary?: {answer: string; date: string} | null}
 export type Room = Row & {id: string; number: string | null; title: string; court: string | null
   client: {side: 'Polo ativo' | 'Polo passivo' | null; party: string | null}; secret: boolean

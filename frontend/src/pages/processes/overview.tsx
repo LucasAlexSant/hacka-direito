@@ -137,18 +137,18 @@ export function OverviewPanel({item, tasks, pieces, docLink, revision, busy, run
       <section aria-labelledby="case-title" className="space-y-4 rounded-2xl bg-sunk/50 p-5 ring-1 ring-line">
         <h3 id="case-title" className="text-[15px] font-semibold text-ink">Ficha do caso</h3>
         <dl className="grid gap-3 text-sm">
-          <FactRow label="Área">{areaText || <Missing/>}</Row>
-          <FactRow label="Fase">{profile.phase ? phaseLabel(profile.phase) : <Missing/>}</Row>
-          <FactRow label="Valor da causa">{value ? <span>{value.text} <span className="text-xs text-mute">· {valueOrigin}</span></span> : <Missing/>}</Row>
+          <FactRow label="Área">{areaText || <Missing/>}</FactRow>
+          <FactRow label="Fase">{profile.phase ? phaseLabel(profile.phase) : <Missing/>}</FactRow>
+          <FactRow label="Valor da causa">{value ? <span>{value.text} <span className="text-xs text-mute">· {valueOrigin}</span></span> : <Missing/>}</FactRow>
           <FactRow label="Risco">{riskText ? <span>{riskText}{profile.provision != null && <span className="block text-xs text-mute">
-            Provisão {brl(profile.provision)} · não vai à IA</span>}</span> : <Missing/>}</Row>
-          <FactRow label="Responsável">{owner || <Missing/>}</Row>
+            Provisão {brl(profile.provision)} · não vai à IA</span>}</span> : <Missing/>}</FactRow>
+          <FactRow label="Responsável">{owner || <Missing/>}</FactRow>
           <FactRow label="Contratos">{contracts.length ? <span className="flex flex-wrap gap-1.5">{contracts.map(c => <Button key={c.id} size="sm" variant="link"
-            onClick={() => openContract(c.id)}>{c.id}</Button>)}</span> : <Missing text="nenhum ligado"/>}</Row>
+            onClick={() => openContract(c.id)}>{c.id}</Button>)}</span> : <Missing text="nenhum ligado"/>}</FactRow>
           <FactRow label="Objetivo">{profile.objective ? <span className="space-y-1.5">
             <span className="block leading-relaxed text-ink-2">{profile.objective}</span>
             <Badge tone={profile.objective_ai === false ? 'muted' : 'brand'}>{profile.objective_ai === false ? 'não enviado à IA' : 'usado pela IA'}</Badge>
-          </span> : <Missing/>}</Row>
+          </span> : <Missing/>}</FactRow>
         </dl>
         <Button size="sm" variant="secondary" onClick={() => edit('processo')}>Editar ficha</Button>
       </section>

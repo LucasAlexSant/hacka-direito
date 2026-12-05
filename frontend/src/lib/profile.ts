@@ -1,4 +1,5 @@
-import { roleLists, type PartySide } from './catalog'
+import { roleLists } from './catalog'
+import type { PartySide } from './types'
 import type { Row } from './utils'
 
 /** Ficha do processo no formulário: máscaras, validação imediata e conversão de/para a API. O servidor valida de

@@ -5,7 +5,7 @@ import { api, useData, useDataState, waitForJob } from '../../lib/api'
 import { clientSides } from '../../lib/catalog'
 import { cn, type Row } from '../../lib/utils'
 import type { Analysis, CaseDocument, DocLink, Run, Task } from '../../lib/types'
-import { Badge, Button, Field, Hint, PageHeader, Select, Skeleton, Stat, Tabs, fieldClass } from '../../components/ui'
+import { Badge, Button, Field, Hint, Notice, PageHeader, Select, Skeleton, Stat, Tabs, fieldClass } from '../../components/ui'
 import { CaseFiles } from './CaseFiles'
 import { ChatPanel } from './chat'
 import { TasksPanel } from './tasks'
@@ -13,7 +13,10 @@ import { FilePicker } from './AttachDocument'
 import { ArgumentsPanel } from './arguments'
 import { aiReady, extractable, extractTheses, type Progress } from './extraction'
 import { RoomHeader } from './RoomHeader'
-import { AnalysisPanel, LawPanel, OverviewPanel, PartyColumn, RelationsPanel, TimelinePanel, hasProblem } from './panels'
+import { AnalysisPanel, LawPanel, PartyColumn, RelationsPanel, TimelinePanel, hasProblem } from './panels'
+import { OverviewPanel } from './overview'
+import { EditProfile } from './EditProfile'
+import { PieceDrawer } from './PieceDrawer'
 
 const empty: Row = {}
 const capabilities: [LucideIcon, string, string][] = [
@@ -39,6 +42,8 @@ export function Processes({revision, busy, run, docLink, selected, select, openC
   // Só busca o detalhe com a lista da revisão atual: após uma remoção, a lista antiga ainda cita o processo apagado.
   const item = useData<Row>(current && id ? '/processes/' + encodeURIComponent(id) : '', empty, revision + reloaded)
   const visible = rows.filter(r => !query.trim() || matchesQuery(r, query))
+  /** Recarrega só a sala aberta (a lista não muda). A T007 troca por `refresh` de App.tsx. */
+  const refresh = () => setReloaded(n => n + 1)
 
   async function upload(file: File) {
     const data = new FormData()
@@ -109,7 +114,7 @@ export function Processes({revision, busy, run, docLink, selected, select, openC
       description="Uma sala reúne as peças de um processo: partes, leis e precedentes citados, cronologia e alertas. Cada peça entra com tipo, polo e data de protocolo.">
       <Button variant="secondary" disabled={busy} onClick={() => setCreating(open => !open)}><Plus size={16}/> Nova sala</Button>
       <Button variant="secondary" disabled={busy} onClick={sample}><FileSearch size={16}/> Carregar exemplo</Button>
-      <FilePicker disabled={busy} onFile={upload} label={busy ? 'Processando…' : 'Anexar processo'} variant="primary"/>
+      <FilePicker disabled={busy} onFiles={files => void upload(files[0])} label={busy ? 'Processando…' : 'Anexar processo'} variant="primary"/>
     </PageHeader>
 
     {busy && <div aria-hidden="true" className="h-0.5 overflow-hidden rounded-full bg-brand-soft">
@@ -125,7 +130,7 @@ export function Processes({revision, busy, run, docLink, selected, select, openC
         {!rows.length ? <Hint>Crie a sala ou anexe uma peça para começar.</Hint>
           : item.id === id ? <ProcessDetail key={id} item={item} revision={revision} busy={busy} roles={roles} run={run}
             docLink={docLink} select={select} openContract={openContract} remove={remove} extract={extract}
-            summarize={summarize} afterAttach={afterAttach} progress={progress} extractedAt={extractedAt}/>
+            summarize={summarize} afterAttach={afterAttach} progress={progress} extractedAt={extractedAt} refresh={refresh}/>
           : <DetailSkeleton/>}
       </div>}
   </div>
@@ -147,7 +152,7 @@ function Onboarding({busy, onFile, sample}: {busy: boolean; onFile: (file: File)
         <p className="text-sm leading-relaxed text-mute">Arraste o arquivo para cá ou escolha no computador. Aceita PDF com texto, TXT, Markdown ou o JSON da API pública do DataJud. A peça entra na sala do mesmo número CNJ, ou cria uma sala.</p>
       </div>
       <div className="flex flex-wrap justify-center gap-2">
-        <FilePicker disabled={busy} onFile={onFile} label={busy ? 'Processando…' : 'Anexar processo'} variant="primary"/>
+        <FilePicker disabled={busy} onFiles={files => onFile(files[0])} label={busy ? 'Processando…' : 'Anexar processo'} variant="primary"/>
         <Button variant="secondary" disabled={busy} onClick={sample}><FileSearch size={16}/> Carregar exemplo</Button>
       </div>
     </div>
@@ -253,16 +258,20 @@ function DetailSkeleton() {
 }
 
 function ProcessDetail({item, revision, busy, roles, run, docLink, select, openContract, remove, extract, summarize,
-  afterAttach, progress, extractedAt}: {item: Row; revision: number; busy: boolean; roles: Record<string, string[]>; run: Run;
+  afterAttach, progress, extractedAt, refresh}: {item: Row; revision: number; busy: boolean; roles: Record<string, string[]>; run: Run;
   docLink: DocLink; select: (id: string) => void; openContract: (id: string) => void; remove: (id: string) => void;
   extract: (processId: string, doc: string) => void; summarize: (processId: string, doc: string) => void;
-  afterAttach: (processId: string, detail: Row) => void; progress: Record<string, Progress>; extractedAt: number}) {
+  afterAttach: (processId: string, detail: Row) => void; progress: Record<string, Progress>; extractedAt: number; refresh: () => void}) {
   const [tab, setTab] = useState('overview')
   const [analysisView, setAnalysisView] = useState<'ai' | 'consistency'>('ai')
   const [request, setRequest] = useState<{mode: string; at: number} | null>(null)
   const [check, setCheck] = useState<Analysis>(item.consistency ? {result: item.consistency} : {})
   const tasks: Task[] = useData<Task[]>('/processes/' + encodeURIComponent(item.id) + '/tasks', [], revision)
   const [fresh, setFresh] = useState('')
+  const [editing, setEditing] = useState<{section?: string} | null>(null)
+  const [openDoc, setOpenDoc] = useState<string | null>(null)
+  const [attaching, setAttaching] = useState(false)
+  const [failures, setFailures] = useState<string[]>([])
   const pieces = useMemo(() => new Map<string, CaseDocument>((item.case_documents || []).map((d: CaseDocument) => [d.id, d] as const)),
     [item.case_documents])
   const parties: Row[] = item.parties || []
@@ -289,6 +298,43 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
     } catch (e) { setCheck({error: (e as Error).message}) }
   }
 
+  const docs: CaseDocument[] = item.case_documents || []
+  const openedDoc = docs.find(d => d.id === openDoc)
+  const nextUnreviewed = openedDoc ? (docs.find(d => !d.reviewed && d.id !== openedDoc.id) ?? null) : null
+  /** Abre a gaveta "Editar ficha"; `section` leva a rolagem até o bloco pedido. */
+  const edit = (section?: string) => setEditing({section})
+  /** Abas citadas pelo painel. Os ids novos apontam para as abas atuais até a T009 trocar as abas. */
+  const go = (id: string) => setTab(({prazos: 'tasks', teses: 'arguments', analises: 'analysis'} as Record<string, string>)[id] ?? id)
+  /** Anexa vários arquivos, um por vez: a falha de um arquivo não para os outros. Depois extrai as teses das peças de polo. */
+  async function attach(files: File[]) {
+    setAttaching(true)
+    setFailures([])
+    const added: Row[] = []
+    const problems: string[] = []
+    for (const file of files) {
+      const data = new FormData()
+      data.append('file', file)
+      try {
+        added.push(await api('/processes/' + encodeURIComponent(item.id) + '/documents', data))
+      } catch (e) {
+        problems.push(`${file.name}: ${(e as Error).message}`)
+      }
+    }
+    setAttaching(false)
+    setFailures(problems)
+    if (added.length) {
+      setFresh(added[added.length - 1].added)
+      refresh()
+    }
+    for (const detail of added) await afterAttach(item.id, detail)
+  }
+  async function drop(doc: CaseDocument) {
+    if (!confirm(`Remover a peça "${doc.title}" dos autos? As relações no grafo são recalculadas.`)) return
+    const result = await run('/processes/' + encodeURIComponent(item.id) + '/documents/' + encodeURIComponent(doc.id), {},
+      'Remoção da peça', 'DELETE')
+    if (result) setOpenDoc(null)
+  }
+
   const openTasks = tasks.filter(task => task.status === 'aberta')
   const overdue = openTasks.filter(task => task.overdue).length
   const soonTasks = openTasks.filter(task => task.soon && !task.overdue).length
@@ -308,8 +354,9 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
     ['timeline', 'Cronologia', timeline.length], ['relations', 'Relações', contracts.length]]
 
   let panel: ReactNode
-  if (tab === 'overview') panel = <OverviewPanel item={item} pieces={pieces} docLink={docLink} openContract={openContract}
-    analyze={analyze} openAnalysis={() => { setTab('analysis'); setAnalysisView('ai') }} revision={revision} run={run}/>
+  if (tab === 'overview') panel = <OverviewPanel item={item} tasks={tasks} pieces={pieces} docLink={docLink} revision={revision}
+    busy={busy} run={run} roles={roles} go={go} analyze={analyze} edit={edit} attach={attach} openPiece={id => setOpenDoc(id)}
+    openContract={openContract}/>
   else if (tab === 'analysis') panel = <AnalysisPanel item={item} revision={revision} docLink={docLink} view={analysisView}
     setView={setAnalysisView} request={request} check={check} runCheck={runCheck}/>
   else if (tab === 'chat') panel = <ChatPanel item={item} revision={revision} docLink={docLink}/>
@@ -323,7 +370,8 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
   return <article aria-labelledby="process-title" className="min-w-0 space-y-5">
     <section className="overflow-hidden rounded-2xl bg-paper shadow-card ring-1 ring-line">
       <div className="space-y-6 p-6 md:p-7">
-        <RoomHeader item={item} roles={roles} busy={busy} run={run} remove={() => remove(item.id)}/>
+        <RoomHeader item={item} revision={revision} busy={busy} run={run} remove={() => remove(item.id)} docLink={docLink}
+          pieces={pieces} edit={edit}/>
         <div className="grid items-stretch gap-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
           <PartyColumn label="Polo ativo" parties={side(true)}/>
           <span aria-hidden="true" className="hidden place-self-center font-display text-2xl text-faint md:block">×</span>
@@ -346,10 +394,18 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
           </motion.div>
         </div>
       </section>
-      <div className="xl:sticky xl:top-24">
-        <CaseFiles processId={item.id} documents={item.case_documents || []} busy={busy} run={run} docLink={docLink}
-          fresh={fresh} setFresh={setFresh} extract={extract} summarize={summarize} afterAttach={afterAttach} progress={progress}/>
+      <div className="space-y-3 xl:sticky xl:top-24">
+        {failures.length > 0 && <Notice tone="danger" role="alert" onClose={() => setFailures([])}>
+          {failures.length === 1 ? 'Uma peça não foi anexada:' : `${failures.length} peças não foram anexadas:`}
+          <ul className="mt-1 list-disc pl-5">{failures.map((text, i) => <li key={i}>{text}</li>)}</ul>
+        </Notice>}
+        <CaseFiles documents={docs} busy={busy || attaching} fresh={fresh} attach={attach} openPiece={id => setOpenDoc(id)}/>
       </div>
     </div>
+    {editing && <EditProfile item={item} roles={roles} revision={revision} today={item.today || ''} section={editing.section}
+      refresh={refresh} close={() => setEditing(null)}/>}
+    {openedDoc && <PieceDrawer doc={openedDoc} next={nextUnreviewed} processId={item.id} today={item.today || ''} busy={busy} run={run}
+      docLink={docLink} progress={progress} extract={extract} summarize={summarize} drop={drop} openPiece={id => setOpenDoc(id)}
+      close={() => setOpenDoc(null)}/>}
   </article>
 }

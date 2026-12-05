@@ -3,9 +3,10 @@ import { Check, Pencil, Trash2, X } from 'lucide-react'
 import { useDataState } from '../../lib/api'
 import type { Row } from '../../lib/utils'
 import type { Argument, Board, CaseDocument, Column, DocLink, Kind, Run, Ruling, Tone } from '../../lib/types'
-import { Badge, Button, Field, Hint, IconButton, Notice, Select, SectionTitle, Skeleton, linkClass } from '../../components/ui'
+import { Badge, Button, Field, Hint, IconButton, Notice, Segmented, Select, SectionTitle, Skeleton, linkClass } from '../../components/ui'
 import { PieceTag } from './CaseFiles'
 import { ClientNotice } from './ClientNotice'
+import { HearingPanel } from './hearing'
 import { NoteAction } from './notes'
 
 const kinds: Kind[] = ['fato', 'direito', 'preliminar']
@@ -22,12 +23,15 @@ const lawTone = (status: string): Tone => /revogad/.test(status) ? 'red' : /não
 type Shared = {base: string; busy: boolean; run: Run; docLink: DocLink; pieces: Map<string, CaseDocument>
   decisions: CaseDocument[]; bySide: Record<string, Argument[]>; processId: string}
 
-/** Aba Argumentos: propostas da IA no topo, depois o quadro (a favor, contra, sem resposta, em disputa) quando há
- * lado do cliente. Sem lado, mostra as teses por polo e um atalho para definir o cliente. */
-export function ArgumentsPanel({item, pieces, docLink, revision, busy, run}: {item: Row; pieces: Map<string, CaseDocument>;
-  docLink: DocLink; revision: number; busy: boolean; run: Run}) {
+type View = 'quadro' | 'simulador'
+
+/** Aba Teses: o Quadro (propostas da IA no topo, depois a favor, contra, sem resposta e em disputa quando há lado do
+ * cliente; sem lado, as teses por polo e um atalho para definir o cliente) e o Simulador de audiência (fase 1, sem IA). */
+export function ArgumentsPanel({item, pieces, docLink, revision, busy, run, edit}: {item: Row; pieces: Map<string, CaseDocument>;
+  docLink: DocLink; revision: number; busy: boolean; run: Run; edit: (section?: string) => void}) {
   const base = '/processes/' + encodeURIComponent(item.id)
   const {data: board, ready, error} = useDataState<Board | null>(base + '/board', null, revision)
+  const [view, setView] = useState<View>('quadro')
   if (error) return <Notice tone="danger" role="alert">Não foi possível carregar o quadro. {error}</Notice>
   if (!ready || !board) return <div role="status" aria-label="Carregando argumentos" className="space-y-4">
     <Skeleton className="h-24 rounded-xl"/><Skeleton className="h-64 rounded-xl"/></div>
@@ -35,25 +39,30 @@ export function ArgumentsPanel({item, pieces, docLink, revision, busy, run}: {it
   const decisions = [...pieces.values()].filter(p => p.side === 'Juízo')
   const shared: Shared = {base, busy, run, docLink, pieces, decisions, bySide: board.by_side, processId: item.id}
   const cols = board.columns
+  const clientTheses = board.client ? (board.by_side[board.client] || []).filter(a => a.confirmed) : []
   return <div className="space-y-6">
-    {board.notice && <ClientNotice base={base} busy={busy} run={run} notice={board.notice}/>}
-    {board.proposals.length > 0 && <Proposals proposals={board.proposals} shared={shared}/>}
-    {cols ? <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
-      {columnTitles.map(([key, title]) => <section key={key} aria-label={title} className="min-w-0 space-y-3">
-        <SectionTitle count={cols[key].length}>{title}</SectionTitle>
-        {cols[key].length ? cols[key].map(({argument, reasons}) => <ArgumentCard key={argument.id} arg={argument}
-          reasons={reasons} shared={shared} unanswered={key === 'sem_resposta'}/>) : <Hint>Nenhuma tese nesta coluna.</Hint>}
-      </section>)}
-    </div> : <div className="grid items-start gap-4 md:grid-cols-2">
-      {['Polo ativo', 'Polo passivo'].map(side => {
-        const theses = board.by_side[side] || []
-        return <section key={side} aria-label={side} className="min-w-0 space-y-3">
-          <SectionTitle count={theses.length}>{side}</SectionTitle>
-          {theses.length ? theses.map(arg => <ArgumentCard key={arg.id} arg={arg} shared={shared}/>)
-            : <Hint>Nenhuma tese confirmada.</Hint>}
-        </section>
-      })}
-    </div>}
+    <Segmented label="Visão das teses" value={view} onChange={v => setView(v as View)}
+      options={[['quadro', 'Quadro'], ['simulador', 'Simulador']]}/>
+    {view === 'simulador' ? <HearingPanel processId={item.id} client={board.client} theses={clientTheses} edit={edit}/> : <>
+      {board.notice && <ClientNotice base={base} busy={busy} run={run} notice={board.notice}/>}
+      {board.proposals.length > 0 && <Proposals proposals={board.proposals} shared={shared}/>}
+      {cols ? <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
+        {columnTitles.map(([key, title]) => <section key={key} aria-label={title} className="min-w-0 space-y-3">
+          <SectionTitle count={cols[key].length}>{title}</SectionTitle>
+          {cols[key].length ? cols[key].map(({argument, reasons}) => <ArgumentCard key={argument.id} arg={argument}
+            reasons={reasons} shared={shared} unanswered={key === 'sem_resposta'}/>) : <Hint>Nenhuma tese nesta coluna.</Hint>}
+        </section>)}
+      </div> : <div className="grid items-start gap-4 md:grid-cols-2">
+        {['Polo ativo', 'Polo passivo'].map(side => {
+          const theses = board.by_side[side] || []
+          return <section key={side} aria-label={side} className="min-w-0 space-y-3">
+            <SectionTitle count={theses.length}>{side}</SectionTitle>
+            {theses.length ? theses.map(arg => <ArgumentCard key={arg.id} arg={arg} shared={shared}/>)
+              : <Hint>Nenhuma tese confirmada.</Hint>}
+          </section>
+        })}
+      </div>}
+    </>}
   </div>
 }
 

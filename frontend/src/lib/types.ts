@@ -59,3 +59,12 @@ export type Note = {id: string; text: string; document: string | null; section: 
 /** Item da agenda do escritório (`GET /api/agenda`): tarefa aberta com a sala e a faixa calculadas pelo servidor. */
 export type AgendaItem = Task & {process: string; process_number: string | null; process_title: string | null
   band: 'vencidas' | 'hoje' | 'proximos' | 'depois' | 'sem_vencimento'}
+
+/** Dossiê da audiência (`POST /processes/{id}/hearing/prep`, simulador fase 1): montado sem IA e sem gravação. */
+export type HearingWeakness = {code: string; label: string; detail: string}
+export type HearingThesis = Pick<Argument, 'id' | 'side' | 'kind' | 'text' | 'premises' | 'citations' | 'law' | 'evidence'
+  | 'rebuts' | 'ruled' | 'status'>
+export type HearingDossier = {client: PartySide; adversary: PartySide
+  pieces: {id: string; piece: string; side: Side | null; date: string | null; ordem: number; title: string}[]
+  missing: string[]; controversies: {texto: string; document: string}[]
+  theses: HearingThesis[]; opposing: HearingThesis[]; weaknesses: Record<string, HearingWeakness[]>}

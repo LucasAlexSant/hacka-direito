@@ -1,77 +1,72 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowRight, ClipboardCheck, Gavel, Search, TriangleAlert, Zap, type LucideIcon } from 'lucide-react'
+import { ArrowRight, CalendarClock, ClipboardCheck, TriangleAlert } from 'lucide-react'
 import { MAIN } from '../lib/catalog'
-import { money, plural, type Row } from '../lib/utils'
+import { cn, money, plural, type Row } from '../lib/utils'
 import { useDataState } from '../lib/api'
-import { Badge, Card, PageHeader, Segmented, Skeleton } from '../components/ui'
+import type { AgendaItem } from '../lib/types'
+import { Badge, Button, Card, PageHeader, Segmented, Skeleton } from '../components/ui'
 
-const alertsOf = (r: Row) => (r.alerts?.alta || 0) + (r.alerts?.['média'] || 0)
+type Band = AgendaItem['band']
+type AgendaData = {items: AgendaItem[]; counts: Partial<Record<Band, number>>}
+
 const rowClass = 'group flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-sunk/70'
 const Count = ({n}: {n: number}) => <span className="rounded-md bg-sunk px-1.5 text-xs font-medium text-mute tabular-nums ring-1 ring-line">{n}</span>
 const Empty = ({children}: {children: ReactNode}) => <p className="px-5 py-10 text-center text-sm text-mute">{children}</p>
 const RowsSkeleton = () => <div className="space-y-3 p-5"><Skeleton className="h-14 rounded-xl"/><Skeleton className="h-14 rounded-xl"/></div>
 
-export function Overview({contract, revision, open, openReview, openProcess, nav}: {contract: Row; revision: number; open: () => void;
-  openReview: (id: string) => void; openProcess: (id: string) => void; nav: (page: string) => void}) {
+/** Faixas do Início: só prazos que pedem ação agora. Ordem e contagem vêm de `GET /api/agenda` (`tasks.agenda`). */
+const urgentBands: [Band, string][] = [['vencidas', 'Vencidas'], ['hoje', 'Hoje'], ['proximos', 'Próximos 5 dias úteis']]
+const DEADLINE_LIMIT = 8
+const agendaEmpty: AgendaData = {items: [], counts: {}}
+/** AAAA-MM-DD vira dd/mm. Sem vencimento, traço. */
+const shortDay = (iso: string | null) => iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '—'
+
+export function Overview({contract, revision, open, openProcess, nav}: {contract: Row; revision: number; open: () => void;
+  openProcess: (id: string) => void; nav: (page: string) => void}) {
   const version = contract.version
+  const agenda = useDataState<AgendaData>('/agenda?mine=false', agendaEmpty, revision)
   const contracts = useDataState<Row[]>('/contracts', [], revision)
   const processes = useDataState<Row[]>('/processes', [], revision)
   const inReview = contracts.data.filter(c => c.status === 'em revisão')
-  const flagged = processes.data.filter(r => alertsOf(r) > 0).sort((a, b) => (b.alerts?.alta || 0) - (a.alerts?.alta || 0))
-  const tools: {page: string; icon: LucideIcon; title: string}[] = [
-    {page: 'context', icon: Search, title: 'Consultar fontes'},
-    {page: 'impact', icon: Zap, title: 'Simular mudança de política'},
-    {page: 'processes', icon: Gavel, title: 'Analisar processo judicial'},
-  ]
+  const flagged = processes.data.filter(r => (r.alerts?.alta || 0) > 0).sort((a, b) => (b.alerts?.alta || 0) - (a.alerts?.alta || 0))
+  const urgent = agenda.data.items.filter(item => urgentBands.some(([band]) => band === item.band))
+  const shown = urgent.slice(0, DEADLINE_LIMIT)
+  const urgentTotal = urgentBands.reduce((total, [band]) => total + (agenda.data.counts[band] ?? 0), 0)
+  // Com falha, o aviso global de carregamento (App) já aparece: não mostra "nenhum prazo" por engano.
+  const agendaLoaded = agenda.ready && !agenda.error
   return <div className="space-y-8">
-    <PageHeader eyebrow="Painel" title="Revisão de contratos"
-      description="Regras aplicáveis, aprovações e decisões, com as evidências de cada resposta." />
-    <section aria-labelledby="featured-case-title"
-      className="relative isolate overflow-hidden rounded-3xl bg-brand text-white shadow-float">
-      <div aria-hidden="true" className="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_88%_8%,rgb(201_162_90/.30),transparent_38%),linear-gradient(135deg,#1f3a5f_0%,#11223b_100%)]"/>
-      <div className="grid gap-8 p-7 md:p-10 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
-        <div className="space-y-5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-md bg-white/10 px-2 py-1 text-[11px] font-semibold tracking-[.16em] text-gold-soft uppercase ring-1 ring-white/10">Caso da demonstração</span>
-            {contract.status && <span className="rounded-md bg-white/10 px-2 py-1 text-xs font-medium ring-1 ring-white/10">
-              {contract.ready ? 'Apto para formalização' : contract.status}</span>}
-          </div>
-          <h2 id="featured-case-title" className="font-display text-4xl leading-[1.05] font-medium tracking-tight md:text-5xl">Contrato DataCloud</h2>
-          <p className="max-w-xl text-[15px] leading-relaxed text-white/75">
-            {version?.number === 1
-              ? <>A minuta propõe multa de <strong className="font-semibold text-white">{version.fields.penalty}%</strong>. Confira o limite vigente e se a autorização anterior vale para este contrato.</>
-              : 'Confira as verificações da versão atual e as decisões registradas durante a revisão.'}
-          </p>
-        </div>
-        <div className="flex flex-col items-start gap-3 lg:items-end">
-          <button type="button" onClick={open}
-            className="group inline-flex h-11 items-center gap-2 rounded-lg bg-white px-5 text-sm font-semibold text-brand shadow-sm transition hover:bg-white/90 active:scale-[.98]">
-            Abrir revisão <ArrowRight size={16} aria-hidden="true" className="transition-transform group-hover:translate-x-0.5"/>
-          </button>
-          <p className="font-mono text-xs text-white/60">{MAIN}{version && ' · Versão ' + version.number}</p>
-        </div>
-      </div>
-    </section>
-
+    <PageHeader eyebrow="Escritório" title="Início" description="Prazos e salas que pedem atenção primeiro." />
     <div className="grid gap-5 lg:grid-cols-2">
-      <Card title="Contratos em revisão" icon={<ClipboardCheck size={16}/>} extra={contracts.ready && <Count n={inReview.length}/>}>
-        {!contracts.ready ? <RowsSkeleton/> : inReview.length ? <ul className="divide-y divide-line">
-          {inReview.map(c => <li key={c.id}>
-            <button type="button" onClick={() => openReview(c.id)} className={rowClass}>
-              <span className="min-w-0">
-                <span className="block font-mono text-[13px] text-ink">{c.id}</span>
-                <span className="mt-0.5 block truncate text-sm text-mute">{c.supplier}</span>
-              </span>
-              <span className="flex shrink-0 items-center gap-3 text-sm text-ink-2 tabular-nums">
-                Multa {c.penalty}%
-                <ArrowRight size={16} aria-hidden="true" className="text-faint transition-all group-hover:translate-x-0.5 group-hover:text-brand"/>
-              </span>
-            </button>
-          </li>)}
-        </ul> : <Empty>Nenhum contrato em revisão.</Empty>}
+      <Card title="Prazos" icon={<CalendarClock size={16}/>} extra={<span className="flex items-center gap-3">
+        {agendaLoaded && <Count n={urgentTotal}/>}
+        <button type="button" onClick={() => nav('agenda')}
+          className="text-sm font-medium text-brand hover:underline underline-offset-4">Ver agenda</button>
+      </span>}>
+        {!agenda.ready ? <RowsSkeleton/> : agenda.error ? <Empty>Não foi possível carregar os prazos.</Empty> : shown.length ? <div className="pb-2">
+          {urgentBands.map(([band, title]) => {
+            const rows = shown.filter(item => item.band === band)
+            if (!rows.length) return null
+            return <section key={band}>
+              <h3 className="flex items-center justify-between gap-3 px-5 pt-4 pb-2 text-[11px] font-semibold tracking-[.16em] text-mute uppercase">
+                {title}<Count n={agenda.data.counts[band] ?? rows.length}/></h3>
+              <ul className="divide-y divide-line">
+                {rows.map(item => <li key={item.id}>
+                  <button type="button" onClick={() => openProcess(item.process)} className={rowClass}>
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-medium text-ink">{item.title}</span>
+                      <span className="mt-0.5 block truncate text-xs text-mute">{item.process_number || item.process_title || 'Sala sem número'}</span>
+                    </span>
+                    <span className={cn('shrink-0 font-mono text-[13px] tabular-nums', item.overdue ? 'font-semibold text-danger' : item.soon ? 'text-warn' : 'text-ink-2')}>
+                      {shortDay(item.due)}</span>
+                  </button>
+                </li>)}
+              </ul>
+            </section>
+          })}
+        </div> : <Empty>{agenda.data.items.length ? 'Nenhum prazo vencido ou nos próximos 5 dias úteis.' : 'Nenhum prazo aberto nas suas salas.'}</Empty>}
       </Card>
 
-      <Card title="Processos com alerta" icon={<TriangleAlert size={16}/>} extra={processes.ready && <Count n={flagged.length}/>}>
+      <Card title="Salas com alerta alto" icon={<TriangleAlert size={16}/>} extra={processes.ready && <Count n={flagged.length}/>}>
         {!processes.ready ? <RowsSkeleton/> : flagged.length ? <ul className="divide-y divide-line">
           {flagged.map(r => <li key={r.id}>
             <button type="button" onClick={() => openProcess(r.id)} className={rowClass}>
@@ -80,22 +75,24 @@ export function Overview({contract, revision, open, openReview, openProcess, nav
                 <span className="mt-0.5 block truncate text-sm text-mute">{[r.classe, r.court].filter(Boolean).join(' · ')}</span>
               </span>
               <span className="flex shrink-0 items-center gap-3">
-                <Badge tone={r.alerts?.alta ? 'red' : 'amber'}>{plural(alertsOf(r), 'alerta', 'alertas')}</Badge>
+                <Badge tone="red">{plural(r.alerts?.alta || 0, 'alerta alto', 'alertas altos')}</Badge>
                 <ArrowRight size={16} aria-hidden="true" className="text-faint transition-all group-hover:translate-x-0.5 group-hover:text-brand"/>
               </span>
             </button>
           </li>)}
-        </ul> : <Empty>Nenhum processo com alerta.</Empty>}
+        </ul> : <Empty>Nenhuma sala com alerta alto.</Empty>}
       </Card>
     </div>
 
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="mr-2 text-[11px] font-semibold tracking-[.16em] text-mute uppercase">Atalhos</span>
-      {tools.map(({page, icon: Icon, title}) => <button key={page} type="button" onClick={() => nav(page)}
-        className="inline-flex items-center gap-2 rounded-full bg-paper px-4 py-2 text-sm font-medium text-ink-2 ring-1 ring-line transition hover:-translate-y-px hover:text-brand hover:shadow-card hover:ring-line-strong">
-        <Icon size={15} aria-hidden="true"/>{title}
-      </button>)}
-    </div>
+    <Card title="Demonstração: contratos" icon={<ClipboardCheck size={16}/>}>
+      <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+        <p className="min-w-0 text-sm text-mute">
+          <span className="font-mono text-xs text-ink-2">{MAIN}{version && ' · Versão ' + version.number}</span>
+          {contracts.ready && <> · {plural(inReview.length, 'contrato em revisão', 'contratos em revisão')}</>}
+        </p>
+        <Button size="sm" onClick={open}>Abrir revisão</Button>
+      </div>
+    </Card>
   </div>
 }
 

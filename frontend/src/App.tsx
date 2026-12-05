@@ -177,7 +177,7 @@ export function App() {
         <motion.div key={page} initial={{opacity: 0, y: 8}} animate={{opacity: 1, y: 0}}
           transition={{duration: 0.24, ease: [0.2, 0.7, 0.2, 1]}} className="flex min-w-0 flex-1 flex-col">
           {page === 'overview' && <Overview contract={featured} revision={revision} open={() => openReview(MAIN)}
-            openReview={openReview} openProcess={openProcess} nav={nav}/>}
+            openProcess={openProcess} nav={nav}/>}
           {page === 'contracts' && <Contracts revision={revision} open={openReview}/>}
           {page === 'review' && <Review key={contract} id={contract} revision={revision} actor={actor} busy={!!busy} action={action}
             run={run} saveFile={saveFile} docLink={docLink} showException={() => setShowException(true)}

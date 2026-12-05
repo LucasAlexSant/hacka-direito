@@ -204,6 +204,64 @@ def test_modulo_nao_importa_modelo_nem_rede():
     assert not {"llm", "generation", "httpx"} & set(vars(hearing))
 
 
+def prep(client, pid, ids):
+    return client.post(f"/api/processes/{pid}/hearing/prep", json={"theses": ids})
+
+
+def test_rota_prep_devolve_o_dossie_com_pontos_fracos(client):
+    pid, _, ids = scenario(client)
+    response = prep(client, pid, [ids["incident"], ids["fine"]])
+    assert response.status_code == 200, response.text
+    report = response.json()
+    assert report["client"] == "Polo ativo" and report["adversary"] == "Polo passivo"
+    assert [t["id"] for t in report["theses"]] == [ids["incident"], ids["fine"]]
+    assert [t["id"] for t in report["opposing"]] == [ids["answer"]]
+    assert [w["code"] for w in report["weaknesses"][ids["fine"]]] == ["sem_fundamento", "rejeitada"]
+    assert report == dossier(client, pid, [ids["incident"], ids["fine"]])
+
+
+def test_rota_prep_sem_lado_do_cliente_devolve_409(client):
+    room = client.post("/api/processes/rooms", json={"title": "Sem lado"}).json()
+    text = (ROOT / "data/fixtures/processo-exemplo-inicial.md").read_bytes()
+    added = client.post(f"/api/processes/{room['id']}/documents",
+                        files={"file": ("inicial.md", text, "text/markdown")},
+                        data={"piece": "petição inicial", "side": "Polo ativo"}).json()
+    assert added["added"]
+    response = prep(client, room["id"], ["ARG-qualquer"])
+    assert response.status_code == 409
+    assert response.json() == {"detail": "Defina o lado do cliente para simular a audiência."}
+
+
+def test_rota_prep_recusa_escolha_invalida_com_422(client):
+    pid, docs, ids = scenario(client)
+    draft = add_thesis(client, pid, docs["petição inicial"], "Polo ativo", "fato", DRAFT)
+    assert client.patch(f"/api/arguments/{draft['id']}", json={"confirmed": False}).status_code == 200
+    refused = {
+        "lista vazia": ([], "Escolha ao menos uma tese para simular."),
+        "mais de 5 teses": ([f"ARG-{n}" for n in range(6)], "Escolha no máximo 5 teses para simular."),
+        "tese de outro polo": ([ids["answer"]],
+                               f"Tese de outro polo: {ids['answer']}. Escolha teses do polo do cliente."),
+        "tese não confirmada": ([draft["id"]],
+                                f"Tese não confirmada: {draft['id']}. Confirme a tese antes de simular."),
+        "tese inexistente": (["ARG-inexistente"], "Tese inexistente nesta sala: ARG-inexistente."),
+    }
+    for case, (theses, detail) in refused.items():
+        response = prep(client, pid, theses)
+        assert response.status_code == 422, case
+        assert response.json() == {"detail": detail}, case
+
+
+def test_rota_prep_sem_provedor_aprovado_responde_200_e_nao_transmite(client, monkeypatch):
+    pid, _, ids = scenario(client)
+    monkeypatch.setenv("LEXGRAPH_APPROVED_PROVIDERS", "")
+    with client.engine.begin() as conn:
+        before = Store(conn).count("transmissions")
+    response = prep(client, pid, [ids["incident"]])
+    assert response.status_code == 200, response.text
+    with client.engine.begin() as conn:
+        assert Store(conn).count("transmissions") == before
+
+
 def thesis(**fields):
     base = {"id": "ARG-teste", "side": "Polo ativo", "kind": "fato", "text": "Tese de teste.", "citations": [],
             "evidence": [], "rebuts": [], "law": [], "ruled": None, "status": "alegada"}

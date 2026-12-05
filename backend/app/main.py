@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
 from . import auth, contracts as contractlib, datajud, exports, extraction, governance, jobs as jobslib, llm, notify
-from . import arguments as argslib, notes as notelib, prazos, consistency, permissions, tasks as tasklib
+from . import arguments as argslib, notes as notelib, prazos, consistency, hearing, permissions, tasks as tasklib
 from . import processes as cases
 from .config import ROOT, setting
 from .corpus import PREFIX, Corpus
@@ -948,6 +948,14 @@ def create_app(db=engine, corpus=None):
                             "new_documents": [entry["id"] for entry in now if entry["id"] not in known]})
             return out
 
+    @app.post("/api/processes/{id}/hearing/prep", tags=["Processos"])
+    def hearing_prep(id: str, data: HearingPrepIn, actor: auth.Actor):
+        """Dossiê da audiência e pontos fracos das teses escolhidas (simulador, fase 1). Só lê a sala: sem IA, sem
+        gravação e sem envio a provedor."""
+        with session() as s:
+            record = pieces_or_409(room(s, id, actor))
+            return hearing.dossier(s, record, data.theses)
+
     @app.post("/api/processes/{id}/documents/{doc}/digest", tags=["Processos"], status_code=202)
     def digest_piece(id: str, doc: str, actor: auth.Actor):
         """Resumo da peça por IA, como tarefa. O resumo não é fonte: nas análises ele entra como `resumos_das_pecas`."""
@@ -1824,6 +1832,10 @@ class AnalysisIn(BaseModel):
     mode: str = Field(default="resumo", max_length=30)
     scope: str = Field(default="todas", max_length=30)
     documents: list[str] | None = Field(default=None, max_length=50)
+
+
+class HearingPrepIn(BaseModel):
+    theses: list[str] = Field(default_factory=list, max_length=50)
 
 
 class ChatIn(BaseModel):

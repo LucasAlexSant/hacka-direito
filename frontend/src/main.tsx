@@ -5,7 +5,7 @@ import remarkGfm from 'remark-gfm'
 import type { Element, ElementContent, Root } from 'hast'
 import {
   Activity, ArrowDownToLine, ArrowRight, BookOpen, Check, ChevronDown, ClipboardCheck,
-  Database, FileText, GitBranch, LayoutDashboard, Menu, Network,
+  Database, ExternalLink, FileText, GitBranch, LayoutDashboard, Menu, Network,
   Play, Plus, RefreshCw, Scale, Search, Send, Settings, ShieldCheck, TestTube2, X, Zap,
 } from 'lucide-react'
 import type { XYPosition } from '@xyflow/react'
@@ -14,6 +14,20 @@ import '@xyflow/react/dist/style.css'
 import './style.css'
 
 type Row = Record<string, any>
+type OriginalDocument = {
+  filename:string; media_type:string; url:string; download_url:string; sha256:string; bytes:number;
+  kind:'upload'|'fixture';
+}
+type DocumentDetails = {
+  id:string; title:string; source:string; author?:string; date?:string; status:string;
+  content?:string; original?:OriginalDocument|null; sections?:Record<string,string>;
+  section_pages?:Record<string,number>; start?:string; end?:string; version?:number;
+  relationships?:Row[]; history?:Row[]; hash?:string; metadata?:IngestionDetails;
+}
+type IngestionDetails = {
+  format:string; bytes:number; page_count?:number|null; suggested_type?:string|null; warnings?:string[];
+}
+type IngestionSummary = IngestionDetails & {id:string; sections:number; linked_entities:number; duplicate?:boolean}
 const MAIN = 'CTR-2026-042'
 const pages = [
   ['overview','Início', LayoutDashboard], ['contracts','Contratos', FileText],
@@ -85,12 +99,12 @@ function App() {
   const [actor, setActor] = useState('mariana')
   const [menuOpen, setMenuOpen] = useState(false)
   const [contract, setContract] = useState(MAIN)
+  const [graphFocus, setGraphFocus] = useState<{id:string;request:number}>()
   const [revision, setRevision] = useState(0)
   const [step, setStep] = useState(-1)
   const [document, setDocument] = useState('')
   const [documentSection, setDocumentSection] = useState('')
-  const evidenceTarget = useRef<HTMLDivElement>(null)
-  const [ingestion, setIngestion] = useState<Row>()
+  const [ingestion, setIngestion] = useState<IngestionSummary>()
   const [showException, setShowException] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState('')
@@ -98,13 +112,7 @@ function App() {
   const demo = useData<Row>('/demo/state',empty,revision)
   const featured = useData<Row>(page==='overview' ? '/contracts/'+MAIN : '',empty,revision)
   const sources = useData<Row[]>('/sources',[],revision)
-  const details = useData<Row>(document ? '/documents/'+document : '',empty,revision)
-  useEffect(()=>{
-    if(documentSection && details.id===document){
-      evidenceTarget.current?.scrollIntoView({block:'center'})
-      evidenceTarget.current?.focus({preventScroll:true})
-    }
-  },[document,documentSection,details])
+  const details = useData<DocumentDetails|null>(document ? '/documents/'+encodeURIComponent(document) : '',null,revision)
 
   useEffect(()=>{
     const change = () => {
@@ -147,6 +155,21 @@ function App() {
   function openDocument(id:string, section='') {
     setDocumentSection(section)
     setDocument(id)
+  }
+  function exploreDocument(id:string) {
+    setGraphFocus(previous=>({id,request:(previous?.request ?? 0)+1}))
+    setDocument('')
+    nav('graph')
+  }
+  async function importDocument(file:File) {
+    const data=new FormData()
+    data.append('file',file)
+    const result=await run('/documents/upload',data,'Ingestão do documento')
+    if(result){
+      setIngestion({id:result.id,...result.ingestion})
+      setMessage(result.ingestion.duplicate?'Este arquivo já está no acervo.':'Documento importado.')
+      openDocument(result.id)
+    }
   }
   const docLink:DocLink = (id,label,section) => <button className="link" onClick={()=>openDocument(id,section)}>{label || id}</button>
   const roles = demo.roles || {}
@@ -195,17 +218,9 @@ function App() {
         {page==='review' && <Review key={contract} id={contract} revision={revision} actor={actor} busy={!!busy} action={action}
           docLink={docLink} showException={()=>setShowException(true)} approve={(field)=>run('/approvals',{actor,contract,field},'Registro da aprovação')}
           roles={roles} setActor={setActor} nav={nav}/>}
-        {page==='knowledge' && <Knowledge revision={revision} sources={sources} docLink={docLink} busy={!!busy}
-          upload={async f=>{
-            const data=new FormData()
-            data.append('file',f)
-            const result=await run('/documents/upload',data,'Processamento e ingestão')
-            if(result){
-              setIngestion({id:result.id,...result.ingestion})
-              openDocument(result.id)
-            }
-          }}/>}
-        {page==='graph' && <GraphPage revision={revision} id={contract} docLink={docLink}/>}
+        {page==='knowledge' && <Knowledge revision={revision} sources={sources} docLink={docLink} busy={!!busy} upload={importDocument}/>}
+        {page==='graph' && <GraphPage key={graphFocus?.request ?? contract} revision={revision} id={graphFocus?.id ?? contract}
+          docLink={docLink} busy={!!busy} upload={importDocument}/>}
         {page==='policies' && <Policies revision={revision} docLink={docLink}/>}
         {page==='decisions' && <Decisions revision={revision} docLink={docLink} roles={roles} open={openReview}/>}
         {page==='impact' && <Impact revision={revision} busy={!!busy} actor={actor} setActor={setActor} action={action} docLink={docLink} open={openReview}/>}
@@ -216,35 +231,17 @@ function App() {
         {page==='settings' && <><Heading title="Configurações"/>
           <Card title="Ambiente de demonstração" icon={<ShieldCheck size={17}/>}><div className="pad stack">
             <p>Data de referência da simulação · {day(demo.date)}</p>
-            <p>Os documentos são sintéticos e os perfis simulam os responsáveis pela revisão.</p>
-            <button className="btn danger" disabled={!!busy} onClick={async()=>{if(confirm('Restaurar o cenário inicial e apagar as alterações da demonstração?')){
+            <p>O acervo inicial é sintético e os perfis simulam os responsáveis pela revisão.</p>
+            <button className="btn danger" disabled={!!busy} onClick={async()=>{if(confirm('Restaurar o cenário inicial e apagar os arquivos importados e as alterações da demonstração?')){
               const result=await run('/demo/reset',{confirm:true},'Restauração do cenário')
-              if(result){setActor('mariana');setContract(MAIN);setStep(-1);nav('overview')}
+              if(result){setActor('mariana');setContract(MAIN);setGraphFocus(undefined);setIngestion(undefined);setStep(-1);nav('overview')}
             }}}><RefreshCw size={16}/> Reiniciar demonstração</button>
           </div></Card></>}
       </div>
     </main>
-    {document && <Drawer title={details.title || 'Documento original'} close={()=>setDocument('')}>
-      <div className="stack"><div className="inline"><span className="mono">{document}</span><Badge>{details.status}</Badge></div>
-      {details.id && <p>{[sources.find(s=>s.id===details.source)?.name,details.author,day(details.date)].filter(Boolean).join(' · ')}</p>}
-      {ingestion?.id===document && <div className="evidence"><strong>Ingestão concluída</strong><p>{ingestion.format} · {ingestion.bytes} bytes · {ingestion.sections} seções indexadas · {ingestion.linked_entities} vínculos extraídos. Evento de auditoria registrado.</p></div>}
-      {document==='DOC-011' && <a className="link" target="_blank" rel="noreferrer" href="https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm">Consultar texto oficial</a>}
-      {documentSection && details.sections?.[documentSection] && <div className="evidence citation-target" tabIndex={-1} ref={evidenceTarget}>
-        <strong>Trecho citado · {documentSection}</strong><p>{details.sections[documentSection]}</p>
-      </div>}
-      <h3>Conteúdo original</h3><pre className="original">{details.content || 'Carregando documento…'}</pre>
-      {details.id && <details key={document} className="disclosure">
-        <summary>Seções e histórico do documento<ChevronDown size={16}/></summary>
-        <div className="pad stack">
-          {details.start && <p>Vigência · {day(details.start)}{details.end?' até '+day(details.end):' em diante'}</p>}
-          {details.version && <p>Versão {details.version}</p>}
-          {Object.entries(details.sections || {}).map(([k,v])=><div className="evidence" key={k}><strong>{k}</strong><p>{String(v)}</p></div>)}
-          {(details.relationships || []).map((e:Row)=><div key={e.id} className="mono break">{e.source} · {e.type} · {e.target}</div>)}
-          {!!details.history?.length && <Timeline rows={details.history}/>}
-          {details.hash && <small className="break">SHA-256 {details.hash}</small>}
-        </div>
-      </details>}</div>
-    </Drawer>}
+    {document && <DocumentDrawer id={document} section={documentSection} details={details} sources={sources}
+      ingestion={ingestion?.id===document ? ingestion : undefined}
+      close={()=>setDocument('')} explore={()=>exploreDocument(document)}/>}
     {showException && <Drawer title="Registrar exceção contratual" close={()=>setShowException(false)}>
       <form className="stack" onSubmit={async(e:FormEvent<HTMLFormElement>)=>{
         e.preventDefault()
@@ -313,6 +310,88 @@ function Drawer({title,close,children}: {title:string;close:()=>void;children:Re
     <div className="drawer-head"><h2>{title}</h2><button className="icon" onClick={close} aria-label="Fechar painel"><X size={20}/></button></div>
     <div className="drawer-body">{children}</div></aside></div>
 }
+
+const fileNumber = new Intl.NumberFormat('pt-BR',{maximumFractionDigits:1})
+function fileSize(bytes:number) {
+  if(bytes>=1024*1024)return fileNumber.format(bytes/(1024*1024))+' MiB'
+  if(bytes>=1024)return fileNumber.format(bytes/1024)+' KiB'
+  return fileNumber.format(bytes)+' B'
+}
+
+function DocumentDrawer({id,section,details,sources,ingestion,close,explore}: {
+  id:string;section:string;details:DocumentDetails|null;sources:Row[];
+  ingestion?:IngestionSummary;close:()=>void;explore:()=>void;
+}) {
+  const citation=useRef<HTMLDivElement>(null)
+  const original=details?.original
+  const excerpt=details?.sections?.[section]
+  const page=details?.section_pages?.[section]
+  const pdf=original?.media_type==='application/pdf'
+  const openLabel=pdf ? (page ? `Abrir PDF na página ${page}` : 'Abrir PDF original') : 'Abrir arquivo'
+  const ingestionDetails=ingestion ?? (original?.kind==='upload' ? details?.metadata : undefined)
+  const sections=ingestion?.sections ?? Object.keys(details?.sections || {}).length
+  const linkedEntities=ingestion?.linked_entities ?? details?.relationships?.filter(e=>e.source===id && e.type==='DOCUMENT_MENTIONS').length ?? 0
+  useEffect(()=>{
+    if(excerpt){
+      citation.current?.scrollIntoView({block:'nearest'})
+      citation.current?.focus({preventScroll:true})
+    }
+  },[id,section,excerpt])
+  return <Drawer title={details?.title || 'Documento'} close={close}>
+    <div className="stack" key={id}>
+      <div className="inline"><span className="mono">{id}</span>{details?.status && <Badge>{details.status}</Badge>}</div>
+      {details ? <>
+        <p>{[sources.find(s=>s.id===details.source)?.name,details.author,details.date&&day(details.date)].filter(Boolean).join(' · ')}</p>
+        {original ? <section className="document-origin" aria-label="Arquivo de origem">
+          <div className="document-file"><FileText size={19} aria-hidden="true"/><div>
+            <strong>{original.kind==='fixture' ? 'Arquivo de origem da demonstração' : 'Arquivo original'}</strong>
+            <small className="block break">{original.filename} · {fileSize(original.bytes)}</small>
+          </div></div>
+          <div className="inline">
+            <a className="btn primary" href={original.url+(pdf&&page ? `#page=${page}` : '')} target="_blank" rel="noreferrer">
+              <ExternalLink size={15} aria-hidden="true"/>{openLabel}
+            </a>
+            <a className="btn" href={original.download_url} download={original.filename}>
+              <ArrowDownToLine size={15} aria-hidden="true"/>Baixar arquivo
+            </a>
+          </div>
+        </section> : <Hint>Arquivo de origem indisponível para este registro.</Hint>}
+        <div className="inline">
+          <button type="button" className="btn" onClick={explore}><Network size={15} aria-hidden="true"/>Explorar no grafo</button>
+          {id==='DOC-011' && <a className="link" target="_blank" rel="noreferrer" href="https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm">Consultar texto oficial</a>}
+        </div>
+        {excerpt && <div className="evidence citation-target" tabIndex={-1} ref={citation}>
+          <strong>Trecho citado · {section}</strong><p>{excerpt}</p>
+        </div>}
+        {ingestionDetails && <div className="evidence ingestion-report">
+          <strong>{ingestion?.duplicate ? 'Arquivo já cadastrado' : ingestion ? 'Ingestão concluída' : 'Ingestão do arquivo'}</strong>
+          <p>{[
+            ingestionDetails.format.replace(/^\./,'').toUpperCase(), fileSize(ingestionDetails.bytes),
+            `${sections} ${sections===1?'seção indexada':'seções indexadas'}`,
+            `${linkedEntities} ${linkedEntities===1?'entidade vinculada':'entidades vinculadas'}`,
+            ingestionDetails.page_count ? `${ingestionDetails.page_count} ${ingestionDetails.page_count===1?'página':'páginas'}` : '',
+          ].filter(Boolean).join(' · ')}</p>
+          {ingestionDetails.suggested_type && <p>Tipo sugerido · {ingestionDetails.suggested_type}</p>}
+          {!!ingestionDetails.warnings?.length && <ul>{ingestionDetails.warnings.map(w=><li key={w}>{w}</li>)}</ul>}
+        </div>}
+        {details.content ? <><h3>Texto indexado</h3><pre className="original">{details.content}</pre></> : <Hint>Texto indexado indisponível.</Hint>}
+        <details className="disclosure">
+          <summary>Seções e histórico do documento<ChevronDown size={16}/></summary>
+          <div className="pad stack">
+            {details.start && <p>Vigência · {day(details.start)}{details.end?' até '+day(details.end):' em diante'}</p>}
+            {details.version && <p>Versão {details.version}</p>}
+            {Object.entries(details.sections || {}).map(([key,text])=><div className="evidence" key={key}><strong>{key}</strong><p>{text}</p></div>)}
+            {(details.relationships || []).map(e=><div key={e.id} className="mono break">{e.source} · {e.type} · {e.target}</div>)}
+            {!!details.history?.length && <Timeline rows={details.history}/>}
+            {original && <small className="break">SHA-256 do arquivo · {original.sha256}</small>}
+            {details.hash && details.hash!==original?.sha256 && <small className="break">SHA-256 do conteúdo indexado · {details.hash}</small>}
+          </div>
+        </details>
+      </> : <p role="status">Carregando documento…</p>}
+    </div>
+  </Drawer>
+}
+
 function Timeline({rows}: {rows:Row[]}) {
   return <div className="timeline">{rows.map(r=><div className="event" key={r.id}>
     <div className="event-icon"><Activity size={14}/></div><div><strong>{r.type}</strong><p>{r.detail || r.entity}</p>
@@ -512,7 +591,20 @@ function ReviewHistory({rows,revision,docLink}: {rows:Row[];revision:number;docL
       <div className="inline">{[...new Set<string>(f.evidences.map((e:Row)=>e.document))].map(id=><span key={id}>{docLink(id)}</span>)}</div></div>)}</div>
 }
 
-function Knowledge({revision,sources,docLink,upload,busy}: {revision:number;sources:Row[];docLink:DocLink;upload:(f:File)=>void;busy:boolean}) {
+type ImportDocumentProps = {upload:(file:File)=>void;busy:boolean}
+function ImportDocumentButton({upload,busy}:ImportDocumentProps) {
+  return <label className={'btn primary upload'+(busy?' upload-busy':'')}>
+    <Plus size={16} aria-hidden="true"/>{busy?'Processando…':'Importar documento'}
+    <input type="file" accept=".pdf,.txt,.md,.json" disabled={busy}
+      onChange={e=>{
+        const file=e.currentTarget.files?.[0]
+        if(file)upload(file)
+        e.currentTarget.value=''
+      }}/>
+  </label>
+}
+
+function Knowledge({revision,sources,docLink,upload,busy}: ImportDocumentProps & {revision:number;sources:Row[];docLink:DocLink}) {
   const [q,setQ]=useState('')
   const [source,setSource]=useState('')
   const [status,setStatus]=useState('')
@@ -520,16 +612,20 @@ function Knowledge({revision,sources,docLink,upload,busy}: {revision:number;sour
   const query=new URLSearchParams({q,source,status,type})
   const docs=useData<Row[]>('/documents?'+query,[],revision)
   return <>
-    <Heading title="Documentos" description="Busque no acervo ou importe um arquivo TXT, Markdown ou JSON.">
-      <label className="btn primary upload"><Plus size={16}/>{busy?'Processando…':'Importar documento'}<input type="file" accept=".txt,.md,.json" disabled={busy}
-        onChange={e=>{const file=e.target.files?.[0]; if(file)upload(file);e.target.value=''}}/></label></Heading>
+    <Heading title="Documentos" description="Busque no acervo ou importe PDF, TXT, Markdown ou JSON de até 10 MiB.">
+      <ImportDocumentButton busy={busy} upload={upload}/>
+    </Heading>
     <Card><div className="filters"><label className="search"><Search size={16}/><input aria-label="Buscar documentos" placeholder="Buscar documentos" value={q} onChange={e=>setQ(e.target.value)}/></label>
       <select aria-label="Fonte" value={source} onChange={e=>setSource(e.target.value)}><option value="">Todas as fontes</option>{sources.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select>
       <select aria-label="Tipo" value={type} onChange={e=>setType(e.target.value)}><option value="">Todos os tipos</option>{['Política','Contrato','E-mail','Conversa','Aprovação','Norma','Solicitação','Desconhecido'].map(s=><option key={s}>{s}</option>)}</select>
       <select aria-label="Estado" value={status} onChange={e=>setStatus(e.target.value)}><option value="">Todos os estados</option>{['vigente','substituída','minuta','em revisão','encerrado','aprovada','assinado','informal','histórico','classificação pendente'].map(s=><option key={s}>{s}</option>)}</select>
     </div><Table headers={['Documento','Fonte','Data','Estado']} rows={docs.map(d=>[
       <div>{docLink(d.id,d.title)}<small className="block">{d.type} · {d.id}</small></div>,
-      sources.find(s=>s.id===d.source)?.name,day(d.date),<Badge>{d.status}</Badge>,
+      <div>{sources.find(s=>s.id===d.source)?.name}
+        {d.original?.kind==='upload' && <a className="link block" href={d.original.url} target="_blank" rel="noreferrer" aria-label={`Abrir original de ${d.title}`}>
+          {d.original.media_type==='application/pdf' ? 'Abrir PDF original' : 'Abrir arquivo original'}
+        </a>}
+      </div>,day(d.date),<Badge>{d.status}</Badge>,
     ])}/></Card>
   </>
 }
@@ -636,15 +732,22 @@ const palette:Record<string,string>={
   Risk:'#ef909c', Exception:'#edbd7d', Obligation:'#edbd7d', Review:'#9cadfa',
 }
 type GraphEntity = {id:string; label:string; type:string; document?:string}
-type GraphRelation = {id:string; source:string; target:string; type:string; document?:string; section?:string}
+type GraphMention = {section:string; excerpt:string; page?:number|null}
+type GraphRelation = {
+  id:string; source:string; target:string; type:string; document?:string; section?:string;
+  page?:number|null; mentions?:GraphMention[];
+}
 type GraphData = {nodes:GraphEntity[]; edges:GraphRelation[]; paths:Record<string,string[]>}
 const emptyGraph:GraphData={nodes:[],edges:[],paths:{}}
 
-function GraphPage({id,revision,docLink}: {id:string;revision:number;docLink:DocLink}) {
+function GraphPage({id,revision,docLink,busy,upload}: ImportDocumentProps & {id:string;revision:number;docLink:DocLink}) {
   const [schema,setSchema]=useState(false)
   const ontology=useData<Row>(schema?'/ontology':'',empty,revision)
   return <><Heading title="Grafo de conhecimento" description="Arraste um nó para mover suas conexões. Clique para ver de onde elas vêm.">
-    <button className="btn" onClick={()=>setSchema(!schema)}><BookOpen size={16}/>{schema?'Ver grafo de conhecimento':'Ver ontologia'}</button>
+    <div className="inline">
+      <button className="btn" onClick={()=>setSchema(!schema)}><BookOpen size={16}/>{schema?'Ver grafo de conhecimento':'Ver ontologia'}</button>
+      {!schema && <ImportDocumentButton busy={busy} upload={upload}/>}
+    </div>
   </Heading>{schema?<div className="stack"><Card title="Tipos de entidades"><div className="pad inline">{ontology.types?.map((t:string)=><Badge key={t}>{t}</Badge>)}</div></Card>
     <Card title="Relações permitidas"><Table headers={['Origem','Relacionamento','Destino']} rows={Object.entries(ontology.relationships||{}).map(([r,v])=>[(v as string[])[0],r,(v as string[])[1]])}/></Card></div>
     :<Card><NetworkView id={id} revision={revision} docLink={docLink}/></Card>}</>
@@ -670,6 +773,22 @@ function graphPositions(entries:GraphEntity[],root:string,paths:GraphData['paths
     })
   }
   return positions
+}
+
+function GraphConnectionSource({edge,docLink}:{edge:GraphRelation;docLink:DocLink}) {
+  const {document,mentions=[],section,page}=edge
+  if(!document)return null
+  if(mentions.length<=1){
+    const location=page ? `pág. ${page}` : section
+    return docLink(document,location ? `Ver fonte · ${location}` : 'Ver fonte',section)
+  }
+  return <details className="graph-mentions">
+    <summary>{mentions.length} trechos na fonte</summary>
+    <ul>{mentions.map(mention=><li key={mention.section}>
+      {docLink(document,`Ver fonte · ${mention.section}`,mention.section)}
+      {mention.excerpt && <p>{mention.excerpt}</p>}
+    </li>)}</ul>
+  </details>
 }
 
 function NetworkView({id,revision,docLink,compact=false}: {id:string;revision:number;docLink:DocLink;compact?:boolean}) {
@@ -770,7 +889,7 @@ function NetworkView({id,revision,docLink,compact=false}: {id:string;revision:nu
     {!compact && <div className="graph-details stack" ref={details}>
       {item ? <>
         <div className="stack graph-entity"><Badge>{graphTypes[item.type] || item.type}</Badge><h3>{item.label}</h3>
-          {item.document && docLink(item.document,'Abrir documento original')}
+          {item.document && docLink(item.document,'Ver documento e fonte')}
         </div>
         <div className="inline">
           {item.id!==root && <button className="btn" onClick={()=>focus(item.id)}>Explorar a partir daqui</button>}
@@ -785,8 +904,9 @@ function NetworkView({id,revision,docLink,compact=false}: {id:string;revision:nu
           {connected.map(e=><div className="evidence graph-connection" key={e.id}>
             <strong>{graphRelations[e.type] || e.type}</strong>
             <div className="graph-connection-ends"><span>{name(e.source)}</span><ArrowRight size={13} aria-hidden="true"/><span>{name(e.target)}</span></div>
-            {e.document && docLink(e.document,'Ver fonte'+(e.section?' · '+e.section:''),e.section)}
+            <GraphConnectionSource edge={e} docLink={docLink}/>
           </div>)}
+          {!connected.length && <Hint>Nenhuma relação neste recorte.</Hint>}
         </div>
       </> : <Hint>Selecione uma entidade para ver suas relações.</Hint>}
     </div>}</div>

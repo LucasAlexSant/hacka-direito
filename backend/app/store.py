@@ -6,9 +6,11 @@ from pathlib import Path
 import unicodedata
 from collections import Counter
 
-from pydantic import BaseModel
-from sqlalchemy import JSON, Column, MetaData, String, Table, create_engine, delete, select
+from pydantic import BaseModel, Field
+from sqlalchemy import JSON, Column, LargeBinary, MetaData, String, Table, create_engine, delete, select
 from sqlalchemy.dialects.sqlite import insert
+
+from .graph_provenance import Mention, entity_mentions
 
 ROOT = Path(__file__).resolve().parents[2]
 DATE = "2026-12-05"
@@ -18,6 +20,9 @@ evidences decisions audit_events simulation_state evaluations impact_tasks searc
 metadata = MetaData()
 tables = {name: Table(name, metadata, Column("id", String, primary_key=True),
                       Column("data", JSON, nullable=False)) for name in TABLES}
+originals = Table("document_originals", metadata, Column("id", String, primary_key=True),
+                  Column("sha256", String(64), nullable=False, unique=True),
+                  Column("payload", LargeBinary, nullable=False))
 engine = create_engine("sqlite:///" + os.getenv("LEXGRAPH_DB", str(ROOT / "data/lexgraph.sqlite")))
 TYPES = """Organization Department Person Supplier Contract ContractVersion Clause Policy PolicyVersion
 Rule LegalNorm Document Evidence Approval Exception Risk Obligation Review Decision Conversation Email""".split()
@@ -78,6 +83,8 @@ class Relationship(BaseModel):
     document: str | None = None
     section: str | None = None
     excerpt: str | None = None
+    page: int | None = None
+    mentions: list[Mention] = Field(default_factory=list)
     date: str = DATE
     start: str | None = None
     end: str | None = None
@@ -100,23 +107,38 @@ class Store:
         column = tables[table].c
         return self.db.scalar(select(column.data).where(column.id == id))
 
+    def original(self, document):
+        return self.db.scalar(select(originals.c.payload).where(originals.c.id == document))
+
+    def document_by_original_hash(self, sha256):
+        document = self.db.scalar(select(originals.c.id).where(originals.c.sha256 == sha256))
+        return self.get("documents", document) if document else None
+
+    def save_original(self, document, sha256, payload):
+        self.db.execute(originals.insert().values(id=document, sha256=sha256, payload=payload))
+
     def node(self, id, type, label, **properties):
         if type not in TYPES:
             raise ValueError(f"Tipo desconhecido: {type}")
         return self.put("entities", id, type=type, label=label, **properties)
 
-    def edge(self, source, target, kind, document=None, section=None, **properties):
+    def edge(self, source, target, kind, document=None, section=None, *, mentions=None, **properties):
         a, b = RELATIONS[kind]
-        for id, expected in [(source, a), (target, b)]:
-            node = self.get("entities", id)
+        source_node = self.get("entities", source)
+        target_node = self.get("entities", target)
+        for id, node, expected in [(source, source_node, a), (target, target_node, b)]:
             if not node or expected not in ("*", node["type"]):
                 raise ValueError(f"{kind}: {id} deve ser {expected}")
         doc = self.get("documents", document) if document else None
+        pages = doc.get("section_pages", {}) if doc else {}
+        if doc and kind == "DOCUMENT_MENTIONS" and mentions is None:
+            mentions = entity_mentions([target_node], doc["sections"], pages).get(target)
         if doc and section is None:
-            section = next(iter(doc["sections"]), None)
+            section = mentions[0].section if mentions else next(iter(doc["sections"]), None)
         edge = Relationship(id=f"{source}/{kind}/{target}", source=source, target=target,
                             type=kind, document=document, section=section,
-                            excerpt=doc["sections"].get(section) if doc else None, **properties)
+                            excerpt=doc["sections"].get(section) if doc else None,
+                            page=pages.get(section), mentions=mentions or [], **properties)
         return self.put("relationships", **edge.model_dump())
 
     def audit(self, type, entity, actor="sistema", detail=""):
@@ -130,24 +152,20 @@ class Store:
                        hash=hashlib.sha256(content.encode()).hexdigest())
         self.put("search_index", id, tokens=dict(Counter(tokens(doc["title"] + " " + content))))
         self.node(id, "Document", doc["title"], document=id)
+        pages = doc.get("section_pages", {})
         for key, value in sections.items():
-            self.put("document_sections", f"{id}:{key}", document=id, section=key, text=value)
-        found = []
-        for node in self.all("entities"):
-            if node["type"] not in ("Supplier", "Contract", "Person"):
-                continue
-            aliases = [node["label"]] if node["type"] == "Person" else [node["id"], node["label"]]
-            matching = next((section for section, value in sections.items()
-                             if any(alias.casefold() in value.casefold() for alias in aliases)), None)
-            if matching:
-                self.edge(id, node["id"], "DOCUMENT_MENTIONS", id, matching, method=method)
-                found.append(node["id"])
+            self.put("document_sections", f"{id}:{key}", document=id, section=key, text=value,
+                     page=pages.get(key))
+        found = entity_mentions(self.all("entities"), sections, pages)
+        for entity, mentions in found.items():
+            self.edge(id, entity, "DOCUMENT_MENTIONS", id, mentions=mentions, method=method)
         self.audit("Documento ingerido", id, detail=doc["title"])
         if found:
             self.audit("Entidades extraídas", id, detail=", ".join(found))
         return doc
 
     def clear(self):
+        self.db.execute(delete(originals))
         for table in tables.values():
             self.db.execute(delete(table))
 

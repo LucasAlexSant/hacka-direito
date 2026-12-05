@@ -24,6 +24,14 @@ def search(s, query):
     return sorted(scores, key=lambda item: (-item[1], item[0]["id"]))
 
 
+def graph_entity(s, node):
+    if node["type"] == "Contract":
+        contract = s.get("contracts", node["id"])
+        if contract:
+            return {**node, "document": contract["document"]}
+    return node
+
+
 def graph(s, root=None, depth=1, relation=None, current=False, target=None):
     nodes = {n["id"]: n for n in s.all("entities")}
     edges = [e for e in s.all("relationships") if not relation or e["type"] == relation]
@@ -35,7 +43,7 @@ def graph(s, root=None, depth=1, relation=None, current=False, target=None):
                     and (not doc or doc["status"] not in ("minuta", "substituída", "encerrado")))
         edges = [e for e in edges if applicable(e)]
     if not root:
-        return {"nodes": list(nodes.values()), "edges": edges, "paths": {}}
+        return {"nodes": [graph_entity(s, node) for node in nodes.values()], "edges": edges, "paths": {}}
     if root not in nodes:
         return {"nodes": [], "edges": [], "paths": {}}
     neighbors = {id: [] for id in nodes}
@@ -60,7 +68,8 @@ def graph(s, root=None, depth=1, relation=None, current=False, target=None):
     else:
         ids = paths.keys()
         edges = [e for e in edges if e["source"] in ids and e["target"] in ids]
-    return {"nodes": [node for id, node in nodes.items() if id in ids], "edges": edges, "paths": paths}
+    return {"nodes": [graph_entity(s, node) for id, node in nodes.items() if id in ids],
+            "edges": edges, "paths": paths}
 
 
 QUESTIONS = [
@@ -261,7 +270,7 @@ def benchmark(s, k=5):
             start = perf_counter()
             if mode == "textual":
                 docs = [d for d, _ in search(s, question)[:k]]
-                answer = " ".join(d["sections"][next(iter(d["sections"]))] for d in docs[:1])
+                answer = next(iter(docs[0]["sections"].values()), "") if docs else ""
                 evidence = {d["id"] for d in docs if d["sections"]}
                 applicable = docs
             else:

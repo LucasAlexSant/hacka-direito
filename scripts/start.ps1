@@ -5,6 +5,9 @@ $python = Join-Path $root '.venv/Scripts/python.exe'
 if (-not (Test-Path -LiteralPath $python)) {
     python -m venv .venv
     if ($LASTEXITCODE -ne 0) { throw 'Falha ao criar o ambiente Python.' }
+}
+& $python -c "from importlib.util import find_spec; raise SystemExit(not (find_spec('uvicorn') and find_spec('pypdf')))"
+if ($LASTEXITCODE -ne 0) {
     & $python -m pip install -r backend/requirements.txt
     if ($LASTEXITCODE -ne 0) { throw 'Falha ao instalar dependências Python.' }
 }

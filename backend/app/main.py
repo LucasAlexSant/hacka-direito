@@ -1,20 +1,44 @@
 from contextlib import asynccontextmanager, contextmanager
 from datetime import date
+from hashlib import sha256
 import json
-from pathlib import PureWindowsPath
-import re
+from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.openapi.docs import get_swagger_ui_html
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
-from .context import DISCOVERY_QUESTION, QUESTIONS, benchmark, generation_documents, graph, normalize, retrieve, search
+from .context import (
+    DISCOVERY_QUESTION, QUESTIONS, benchmark, generation_documents, graph, graph_entity, normalize, retrieve, search,
+)
 from .generation import api_key, context_payload, synthesize
+from .ingestion import IngestionError, MAX_UPLOAD_BYTES, parse_upload
 from .rules import PENDING, active, evaluate, impact, live_rules, review, valid
 from .seed import save_exception, save_version, seed
 from .store import DATE, MAIN, RELATIONS, ROOT, ROLES, TYPES, Store, engine, metadata
+
+FIXTURE_FILENAME = "documents.json"
+FIXTURE_PAYLOAD = (ROOT / "data/fixtures" / FIXTURE_FILENAME).read_bytes()
+FIXTURE_IDS = {item["id"] for item in json.loads(FIXTURE_PAYLOAD)}
+FIXTURE_ORIGINAL = {"filename": FIXTURE_FILENAME, "media_type": "application/json", "kind": "fixture",
+                    "sha256": sha256(FIXTURE_PAYLOAD).hexdigest(), "bytes": len(FIXTURE_PAYLOAD)}
+
+
+def document_original(document):
+    original = document.get("original")
+    if not original and document["id"] in FIXTURE_IDS:
+        original = FIXTURE_ORIGINAL
+    if not original:
+        return None
+    url = f"/api/documents/{document['id']}/original"
+    return {**original, "url": url, "download_url": f"{url}?download=true"}
+
+
+def present_document(document):
+    return {**document, "original": document_original(document),
+            "section_pages": document.get("section_pages", {})}
 
 
 def create_app(db=engine):
@@ -116,56 +140,60 @@ def create_app(db=engine):
         with session() as s:
             rows = [d for d, _ in search(s, q)] if q.strip() else s.all("documents")
             links = [e for e in s.all("relationships") if e["type"] == "DOCUMENT_MENTIONS"]
-            return [{**d, "entities": [e["target"] for e in links if e["source"] == d["id"]]}
+            return [{**present_document(d), "entities": [e["target"] for e in links if e["source"] == d["id"]]}
                     for d in rows if all(not value or d[key] == value
                     for key, value in (("source", source), ("status", status), ("type", type)))]
 
     @app.post("/api/documents/upload", tags=["Conhecimento"])
-    async def upload(file: UploadFile = File(...)):
-        name = PureWindowsPath(file.filename or "").name
-        ext = PureWindowsPath(name).suffix.lower()
-        if ext not in (".txt", ".md", ".json"):
-            raise HTTPException(415, "Envie TXT, Markdown ou JSON.")
-        payload = await file.read(1024 * 1024 + 1)
-        if len(payload) > 1024 * 1024:
-            raise HTTPException(413, "O limite é 1 MiB.")
+    def upload(file: UploadFile = File(...)):
+        payload = file.file.read(MAX_UPLOAD_BYTES + 1)
         try:
-            content = payload.decode("utf-8-sig")
-            if ext == ".json":
-                json.loads(content)
-        except ValueError as exc:
-            raise HTTPException(422, "Conteúdo inválido. Use UTF-8 e JSON válido.") from exc
-        if not content.strip():
-            raise HTTPException(422, "O documento está vazio.")
-        sections = {}
-        title, lines = "Texto original", []
-        for line in content.splitlines():
-            heading = re.match(r"^#{1,6}\s+(.+)", line) if ext == ".md" else None
-            if heading:
-                if lines:
-                    sections[f"{len(sections)+1} · {title}"] = "\n".join(lines)
-                title, lines = heading[1], []
-            else:
-                lines.append(line)
-        if lines:
-            sections[f"{len(sections)+1} · {title}"] = "\n".join(lines)
-        if not sections:
-            sections["Texto original"] = content
+            parsed = parse_upload(file.filename, payload)
+        except IngestionError as exc:
+            raise HTTPException(exc.status_code, exc.detail) from exc
         with session(True) as s:
-            result = s.ingest("UP-" + uuid4().hex[:12], sections, content=content, method="extração",
-                              title=name[:255], source="upload", type="Desconhecido", author="Desconhecido",
-                              date=DATE, start=None, end=None, status="classificação pendente", version=1,
-                              authority=0, metadata={"format": ext, "bytes": len(payload)})
-            links = [e for e in s.all("relationships") if e["source"] == result["id"]]
-            return {**result, "ingestion": {"format": ext, "bytes": len(payload), "sections": len(sections),
-                                            "linked_entities": len(links), "indexed": True, "audited": True}}
+            result = s.document_by_original_hash(parsed.sha256)
+            duplicate = result is not None
+            if result is None:
+                original = {"filename": parsed.filename, "media_type": parsed.media_type, "kind": "upload",
+                            "sha256": parsed.sha256, "bytes": len(payload)}
+                info = {"format": parsed.extension, "bytes": len(payload), "page_count": parsed.page_count,
+                        "warnings": parsed.warnings, "suggested_type": parsed.suggested_type}
+                result = s.ingest("UP-" + uuid4().hex[:12], parsed.sections, content=parsed.content,
+                                  section_pages=parsed.section_pages, original=original, method="extração",
+                                  title=parsed.filename[:255], source="upload", type="Desconhecido",
+                                  author="Desconhecido", date=DATE, start=None, end=None,
+                                  status="classificação pendente", version=1, authority=0, metadata=info)
+                s.save_original(result["id"], parsed.sha256, payload)
+            links = sum(e["source"] == result["id"] and e["type"] == "DOCUMENT_MENTIONS"
+                        for e in s.all("relationships"))
+            return {**present_document(result), "ingestion": {**result["metadata"],
+                    "sections": len(result["sections"]), "linked_entities": links,
+                    "indexed": bool(result["content"].strip()), "audited": True, "duplicate": duplicate}}
 
     @app.get("/api/documents/{id}", tags=["Conhecimento"])
     def document(id: str):
         with session() as s:
             item = get(s, "documents", id)
-            return {**item, "relationships": [e for e in s.all("relationships") if e["document"] == id],
+            return {**present_document(item), "relationships": [e for e in s.all("relationships") if e["document"] == id],
                     "history": [a for a in s.all("audit_events") if a["entity"] == id]}
+
+    @app.get("/api/documents/{id}/original", tags=["Conhecimento"])
+    def original_file(id: str, download: bool = False):
+        with session() as s:
+            original = document_original(get(s, "documents", id))
+            if not original:
+                raise HTTPException(404, "Este registro não tem um arquivo original disponível.")
+            payload = FIXTURE_PAYLOAD if original["kind"] == "fixture" else s.original(id)
+        if payload is None:
+            raise HTTPException(404, "Arquivo original indisponível.")
+        disposition = "attachment" if download else "inline"
+        media_type = "text/plain" if original["media_type"] == "text/markdown" else original["media_type"]
+        return Response(payload, media_type=media_type, headers={
+            "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(original['filename'], safe='')}",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        })
 
     @app.get("/api/contracts", tags=["Contratos"])
     def contracts():
@@ -289,7 +317,7 @@ def create_app(db=engine):
     @app.get("/api/graph/entities/{id}", tags=["Conhecimento"])
     def entity(id: str):
         with session() as s:
-            return get(s, "entities", id)
+            return graph_entity(s, get(s, "entities", id))
 
     @app.get("/api/graph/entities/{id}/neighbors", tags=["Conhecimento"])
     def neighbors(id: str, depth: int = Query(1, ge=1, le=6), relation: str | None = None, current: bool = False):

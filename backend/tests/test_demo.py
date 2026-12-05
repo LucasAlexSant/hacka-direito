@@ -1,9 +1,11 @@
+from hashlib import sha256
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 
 from backend.app.main import create_app
-from backend.app.store import MAIN
+from backend.app.store import MAIN, ROOT, Store, originals
 
 
 @pytest.fixture
@@ -173,6 +175,47 @@ def test_upload_and_benchmark(client):
     assert len(evaluation["rows"]) == 20
     assert all(len(row["documents"]) <= 5 and 0 <= row["precision"] <= 1 for row in evaluation["rows"])
     assert client.get("/api/evaluation/results").json()["k"] == 5
+
+
+def test_text_original_survives_restart_and_is_removed_by_reset(db):
+    payload = b"\xef\xbb\xbfDataCloud\r\nCTR-2026-042\r\n"
+    with TestClient(create_app(db)) as client:
+        result = client.post("/api/documents/upload", files={"file": ("anotação.txt", payload, "text/plain")})
+        assert result.status_code == 200, result.text
+        document = result.json()
+        original = document["original"]
+        assert original["filename"] == "anotação.txt"
+        assert original["sha256"] == sha256(payload).hexdigest()
+        assert original["kind"] == "upload"
+    db.dispose()
+    with TestClient(create_app(db)) as client:
+        detail = client.get(f"/api/documents/{document['id']}").json()
+        assert detail["original"] == original
+        file = client.get(original["download_url"])
+        assert file.content == payload
+        assert file.headers["content-disposition"] == "attachment; filename*=UTF-8''anota%C3%A7%C3%A3o.txt"
+        post(client, "/demo/reset", {"confirm": True})
+        assert client.get(original["url"]).status_code == 404
+    with db.begin() as conn:
+        assert Store(conn).original(document["id"]) is None
+
+
+def test_fixture_source_and_legacy_document_on_existing_database(db):
+    with TestClient(create_app(db)):
+        with db.begin() as conn:
+            store = Store(conn)
+            fixture = store.get("documents", "DOC-010")
+            store.put("documents", "UP-legacy", title="contrato.txt", sections=fixture["sections"],
+                      content=fixture["content"], source="upload", type="Desconhecido",
+                      status="classificação pendente", metadata={"format": ".txt", "bytes": 42})
+            originals.drop(conn)
+    with TestClient(create_app(db)) as client:
+        doc = client.get("/api/documents/UP-legacy").json()
+        assert doc["title"] == "contrato.txt" and doc["original"] is None
+        assert client.get("/api/documents/UP-legacy/original").status_code == 404
+        fixture = client.get("/api/documents/DOC-010").json()["original"]
+        assert fixture["kind"] == "fixture"
+        assert client.get(fixture["url"]).content == (ROOT / "data/fixtures/documents.json").read_bytes()
 
 
 def test_query_always_generates_and_excludes_uploads(client, monkeypatch):

@@ -51,6 +51,12 @@ No Linux ou macOS, substitua o executável Python por `.venv/bin/python`.
 
 Abra **Acervo e regras → Grafo de conhecimento** para explorar vínculos e usar **Ver ontologia**. Em **Mais ferramentas → Avaliação do sistema**, execute o experimento com as dez perguntas e compare os documentos esperados com os recuperados por cada modo.
 
+### Arquivos originais e ingestão
+
+Em **Documentos** ou no **Grafo de conhecimento**, envie um PDF, TXT, Markdown ou JSON de até 10 MiB. O LexGraph preserva o arquivo byte a byte, identifica reenvios pelo SHA-256, extrai texto localmente e vincula menções a entidades conhecidas. A classificação sugerida fica disponível para revisão humana. PDFs com texto preservam a referência à página original em cada trecho. PDFs digitalizados continuam disponíveis para leitura, com indicação de quando falta texto para indexar.
+
+Abra um documento a partir do acervo, de uma citação ou de uma relação do grafo para acessar o trecho e abrir ou baixar o arquivo. No PDF, o link de um trecho abre a página correspondente. Os registros sintéticos do acervo inicial apontam para o JSON da demonstração. Uploads feitos antes da preservação dos arquivos precisam ser reenviados para que seus bytes originais fiquem disponíveis.
+
 ## Arquitetura
 
 | Caminho | Responsabilidade |
@@ -58,6 +64,7 @@ Abra **Acervo e regras → Grafo de conhecimento** para explorar vínculos e usa
 | `frontend/` | React, TypeScript, Vite, Tailwind, Lucide e React Flow |
 | `backend/app/main.py` | FastAPI, modelos de entrada Pydantic, perfis simulados e operações por domínio |
 | `backend/app/store.py` | Persistência SQLAlchemy/SQLite, esquema de relações, procedência e ingestão |
+| `backend/app/ingestion.py` | Validação e extração local de texto e páginas de arquivos enviados |
 | `backend/app/seed.py` | Construção do estado inicial, regras, versões e autorizações históricas |
 | `backend/app/context.py` | BM25, expansão em largura, roteamento por intenção e avaliação comparativa |
 | `backend/app/rules.py` | Motor determinístico, evidências, revisões, exceções e impacto |
@@ -99,7 +106,7 @@ No Linux e macOS, use `.venv/bin/python -m pytest backend/tests -q`. A suíte co
 ## Limites do MVP
 
 - Perfis são uma simulação de papéis. Em produção, essa fronteira precisa de autenticação e autorização associada a identidades reais.
-- Ingestão local aceita TXT, Markdown e JSON em UTF-8, até 1 MiB. Uploads genéricos entram para consulta textual e revisão humana. A extração de campos contratuais e a versão revisada seguem o cenário sintético.
+- A ingestão de PDF usa a camada de texto existente. PDFs somente de imagem precisam de OCR antes do envio para que o texto entre na busca. TXT, Markdown e JSON usam UTF-8. Uploads entram no acervo local para consulta e revisão humana. A extração de campos contratuais e a versão revisada seguem o cenário sintético.
 - A API de publicação e o comparador de impacto implementam a transição v4 → v5 do cenário. O acervo e a busca são dimensionados para uma demonstração local. O índice lexical, a persistência e a recuperação ficam em módulos próprios para futura substituição por infraestrutura corporativa.
 - O Context Engine é determinístico. As recomendações representam regras internas do cenário. A formalização e a assinatura ficam a cargo dos responsáveis.
 

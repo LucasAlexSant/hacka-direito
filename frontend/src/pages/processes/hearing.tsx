@@ -2,11 +2,14 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { FileText, Trash2 } from 'lucide-react'
 import { ApiError, api, download, waitForJob } from '../../lib/api'
 import { cn, day } from '../../lib/utils'
-import type { Argument, DocLink, HearingDossier, HearingLoose, HearingSimulation, HearingStep, HearingThesis, Side, Tone } from '../../lib/types'
+import type { Argument, DocLink, HearingDossier, HearingLoose, HearingSimulation, HearingStep, HearingThesis, HearingTraining, Side, Tone } from '../../lib/types'
 import { Badge, Button, Hint, Notice, SectionTitle, Skeleton } from '../../components/ui'
 
 /** Teses do cliente por simulação (`docs/specs/simulador-audiencia.md`, seção 3.1). */
 export const MAX_THESES = 5
+/** Resposta escrita ao juiz no modo treino (spec fase 4: de 1 a 1500 caracteres). */
+const MAX_ANSWER = 1500
+const trainField = 'w-full min-w-0 rounded-lg border border-line-strong bg-paper px-3 py-2 text-sm text-ink shadow-sm transition placeholder:text-faint hover:border-faint focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/10'
 const strongWeakness = ['norma_problema', 'impugnada', 'rejeitada', 'sem_rebate']
 const weaknessTone = (code: string): Tone => strongWeakness.includes(code) ? 'red' : 'amber'
 
@@ -141,7 +144,7 @@ export function HearingPanel({processId, client, theses, edit, docLink}: {proces
       {simError && <Notice tone="danger" role="alert">{simError}</Notice>}
       {simulation && <div className="space-y-4">
         <p className="text-xs text-mute">Simulação de {day(simulation.date)}</p>
-        <SimulationResult processId={processId} simulation={simulation} docLink={docLink}/>
+        <SimulationResult key={simulation.id} processId={processId} simulation={simulation} docLink={docLink}/>
       </div>}
     </section>
 
@@ -236,10 +239,11 @@ function SimulationResult({processId, simulation, docLink}: {processId: string; 
     <Block title="Perguntas do juiz">
       {entries.map(([id, entry]) => <div key={id} className="space-y-2">
         {thesisLabel(id)}
-        <Items value={entry.perguntas} empty="Nenhuma pergunta para esta tese." render={question => <>
+        <Items value={entry.perguntas} empty="Nenhuma pergunta para esta tese." render={(question, index) => <>
           <p><strong className="font-semibold">Para {question.para}:</strong> {question.texto}</p>
           <p className="text-xs text-ink-2">Motivo: {question.motivo}</p>
           {sources(question.fontes)}
+          <TrainAnswer processId={processId} simulation={simulation} thesis={id} index={index} sources={sources}/>
         </>}/>
       </div>)}
       <Loose items={loose(['perguntas'])}/>
@@ -314,13 +318,66 @@ function Block({title, children}: {title: string; children: ReactNode}) {
   </section>
 }
 
-/** Itens de um passo. "Etapa indisponível" quando o modelo não respondeu a esse passo. */
-function Items<T>({value, empty, render}: {value: HearingStep<T>; empty: string; render: (item: T) => ReactNode}) {
+/** Itens de um passo. "Etapa indisponível" quando o modelo não respondeu a esse passo. `index` é a posição do item na lista. */
+function Items<T>({value, empty, render}: {value: HearingStep<T>; empty: string; render: (item: T, index: number) => ReactNode}) {
   if (!Array.isArray(value)) return <Hint>Etapa indisponível</Hint>
   if (!value.length) return <Hint>{empty}</Hint>
   return <ul className="space-y-3">{value.map((item, i) => <li key={i} className="min-w-0 space-y-1 text-sm leading-relaxed text-ink">
-    {render(item)}
+    {render(item, i)}
   </li>)}</ul>
+}
+
+/** Modo treino (spec fase 4, tela): o advogado escreve a resposta à pergunta e o juiz devolve as lacunas. A resposta não
+ * é gravada; o texto do 503 e outras falhas aparecem abaixo do botão. `index` é a posição da pergunta em `por_tese`. */
+function TrainAnswer({processId, simulation, thesis, index, sources}: {processId: string; simulation: HearingSimulation;
+  thesis: string; index: number; sources: (ids: string[]) => ReactNode}) {
+  const [open, setOpen] = useState(false)
+  const [answer, setAnswer] = useState('')
+  const [stage, setStage] = useState<string | null>(null)
+  const [error, setError] = useState('')
+  const [training, setTraining] = useState<HearingTraining | null>(null)
+  const url = '/processes/' + encodeURIComponent(processId) + '/hearing/simulations/' + encodeURIComponent(simulation.id) + '/treino'
+
+  async function send() {
+    setError(''); setTraining(null); setStage('na fila')
+    try {
+      const job = await api(url, {tese: thesis, pergunta: index, resposta: answer})
+      const done = await waitForJob(job.id, setStage)
+      const data = done.result as HearingTraining | undefined
+      if (!data) throw new Error('O juiz não devolveu resultado.')
+      setTraining(data)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setStage(null)
+    }
+  }
+
+  return <div className="space-y-3">
+    <Button size="sm" aria-expanded={open} onClick={() => setOpen(current => !current)}>Treinar resposta</Button>
+    {open && <div className="space-y-2 rounded-lg bg-sunk p-3 ring-1 ring-line">
+      <label className="block space-y-1">
+        <span className="text-xs font-medium text-ink-2">Sua resposta à pergunta</span>
+        <textarea value={answer} rows={4} maxLength={MAX_ANSWER} onChange={e => setAnswer(e.target.value)} className={trainField}/>
+      </label>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs tabular-nums text-mute">{answer.length}/{MAX_ANSWER} caracteres</span>
+        <Button size="sm" variant="primary" disabled={!answer.trim() || !!stage} onClick={send}>Enviar ao juiz</Button>
+      </div>
+      {stage && <span role="status" className="text-sm text-mute">Etapa: {stage}</span>}
+      {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+    </div>}
+    {training && (training.status === 'unavailable'
+      ? <Notice tone="warn">O juiz não respondeu a esta resposta. Tente de novo.</Notice>
+      : <div className="space-y-2">
+        <p className="text-xs font-medium text-ink-2">Lacunas da resposta</p>
+        <Items value={training.lacunas} empty="Nenhuma lacuna apontada." render={gap => <>
+          <p>{gap.texto}</p>
+          {sources(gap.fontes)}
+        </>}/>
+        <Loose items={training.sem_fonte}/>
+      </div>)}
+  </div>
 }
 
 /** Itens sem fonte nas peças, por último, com o aviso da spec 2.2. */

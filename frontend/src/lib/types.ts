@@ -89,3 +89,6 @@ export type HearingSimulation = {id: string; process: string; theses: string[]; 
       lacunas: HearingStep<{texto: string}>; perguntas: HearingStep<HearingQuestion>; pontos_fracos: HearingStep<HearingClaim>
       sem_fonte: HearingLoose[]}>
     sem_fonte: HearingLoose[]}}
+/** Resultado do modo treino (`POST .../hearing/simulations/{sim}/treino`, simulador fase 4): lacunas da resposta do
+ * advogado a uma pergunta. `unavailable` quando o modelo não respondeu. A resposta do advogado não volta. */
+export type HearingTraining = {status: 'generated' | 'unavailable'; lacunas: HearingClaim[]; sem_fonte: HearingLoose[]}

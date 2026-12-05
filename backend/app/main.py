@@ -586,7 +586,7 @@ def create_app(db=engine, corpus=None):
                                                                            "supplier": c["supplier"]}
                                     for id in record["contracts"]},
                 "today": today(), "situation": situated,
-                "readiness": cases.readiness(s, record, situated)}
+                "readiness": cases.readiness(s, record, situated), "pendencias": cases.pendencias(s, record)}
 
     def room(s, id, actor, write=False):
         """Sala acessível ao ator. Quem não está na equipe e não tem `process:all` recebe 404, para não revelar

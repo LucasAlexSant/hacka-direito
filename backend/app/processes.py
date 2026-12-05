@@ -828,6 +828,35 @@ def readiness(s, record, situated):
             "items": [{"key": key, "label": label, "done": done} for key, label, done in items]}
 
 
+def pendencias(s, record):
+    """Pendências da sala, sem IA, do mais grave ao menos grave. Só entram itens com contagem > 0. `tab` é a aba da
+    sala que resolve o item (a mesma chave de RoomTab em index.tsx) e `ids` lista os registros envolvidos."""
+    from . import arguments as argslib  # local: arguments importa este módulo
+    tasks = tasklib.tasks_of(s, record)
+    board = argslib.board(s, record)
+    columns = board["columns"] or {}
+    overdue = [t["id"] for t in tasks if t.get("status") == "aberta" and t.get("overdue")]
+    unreviewed = [d["id"] for d in ordered(s, record) if not meta(d).get("reviewed")]
+    unanswered = [c["argument"]["id"] for c in columns.get("sem_resposta", [])]
+    proposed_tasks = [t["id"] for t in tasks if t.get("status") == "proposta"]
+    proposed = proposed_tasks + [t["id"] for t in board["proposals"]]
+    unfinished = [item["key"] for item in readiness(s, record, situation(s, record))["items"] if not item["done"]]
+
+    def item(code, label, tab, ids, count=None):
+        return {"code": code, "label": label, "count": len(ids) if count is None else count, "tab": tab, "ids": ids}
+
+    found = [
+        item("prazo_vencido", "Prazos vencidos", "prazos", overdue),
+        item("peca_nao_conferida", "Peças não conferidas", "painel", unreviewed),
+        item("tese_sem_resposta", "Teses sem resposta", "teses", unanswered),
+        item("propostas", "Propostas a confirmar", "prazos" if proposed_tasks else "teses", proposed),
+        item("consistencia_desatualizada", "Consistência desatualizada", "analises", [],
+             count=int(bool(record.get("consistency_outdated")))),
+        item("ficha_incompleta", "Ficha incompleta", "painel", unfinished),
+    ]
+    return [p for p in found if p["count"] > 0]
+
+
 def create(s, actor, number=None, title=None, client_side=None, client_party=None, secret=False, synthetic=False,
            parties=None, profile=None, members=None):
     """Cria a sala. Com número CNJ, o ID é PROC-<20 dígitos do CNJ>; sem número, PROC-<12 hexadecimais>. Partes e ficha

@@ -9,15 +9,23 @@ import { Badge, Button, Hint, Notice, SectionTitle, Skeleton } from '../../compo
 export const MAX_THESES = 5
 /** Resposta escrita ao juiz no modo treino (spec fase 4: de 1 a 1500 caracteres). */
 const MAX_ANSWER = 1500
+/** Tese em rascunho (spec fase 4, tela): até 400 caracteres depois de tirar os espaços. */
+export const MAX_DRAFT = 400
 const trainField = 'w-full min-w-0 rounded-lg border border-line-strong bg-paper px-3 py-2 text-sm text-ink shadow-sm transition placeholder:text-faint hover:border-faint focus:border-brand focus:outline-none focus:ring-4 focus:ring-brand/10'
 const strongWeakness = ['norma_problema', 'impugnada', 'rejeitada', 'sem_rebate']
 const weaknessTone = (code: string): Tone => strongWeakness.includes(code) ? 'red' : 'amber'
+
+/** Corpo de POST .../hearing/prep e .../hearing/simulations: `rascunho` só quando o texto não está vazio. */
+function requestBody(theses: string[], draft: string) {
+  return draft ? {theses, rascunho: draft} : {theses}
+}
 
 /** Simulador de audiência, fases 1 e 2 (spec seção 6, itens 1 a 4): escolha de até 5 teses do cliente, preparação sem IA,
  * simulação com os três agentes (como tarefa) e resultado em quatro blocos. */
 export function HearingPanel({processId, client, theses, edit, docLink}: {processId: string; client: Side | null; theses: Argument[];
   edit: (section?: string) => void; docLink: DocLink}) {
   const [picked, setPicked] = useState<string[]>([])
+  const [draft, setDraft] = useState('')
   const [dossier, setDossier] = useState<HearingDossier | null>(null)
   const [error, setError] = useState('')
   const [simulation, setSimulation] = useState<HearingSimulation | null>(null)
@@ -33,18 +41,28 @@ export function HearingPanel({processId, client, theses, edit, docLink}: {proces
   // Só vale o que ainda está no quadro: tese apagada ou desconfirmada sai da simulação.
   const ids = picked.filter(id => theses.some(t => t.id === id))
   const key = ids.join(',')
+  // Rascunho (spec fase 4): sem espaços nas pontas. Conta no limite de teses e vai como `rascunho` no corpo.
+  const text = draft.trim()
+  const draftLong = text.length > MAX_DRAFT
+  const total = ids.length + (text ? 1 : 0)
+  const overLimit = total > MAX_THESES
+  const canSimulate = total > 0 && !overLimit && !draftLong
 
   useEffect(() => {
     let alive = true
+    let timer: number | undefined
     setError('')
     setDossier(null)
     setSimulation(null)
     setSimError('')
-    if (key) api('/processes/' + encodeURIComponent(processId) + '/hearing/prep', {theses: key.split(',')})
-      .then((data: HearingDossier) => {if (alive) setDossier(data)})
-      .catch((e: Error) => {if (alive) setError(e.message)})
-    return () => {alive = false}
-  }, [processId, key])
+    // Espera a digitação parar antes de pedir a preparação; com limite ou rascunho inválidos, não pede.
+    if (canSimulate) timer = window.setTimeout(() => {
+      api('/processes/' + encodeURIComponent(processId) + '/hearing/prep', requestBody(key ? key.split(',') : [], text))
+        .then((data: HearingDossier) => {if (alive) setDossier(data)})
+        .catch((e: Error) => {if (alive) setError(e.message)})
+    }, 300)
+    return () => {alive = false; window.clearTimeout(timer)}
+  }, [processId, key, text, canSimulate])
 
   useEffect(() => {
     setHistory(null)
@@ -62,7 +80,7 @@ export function HearingPanel({processId, client, theses, edit, docLink}: {proces
   async function simulate() {
     setSimError(''); setSimulation(null); setStage('na fila')
     try {
-      const job = await api(base, {theses: ids})
+      const job = await api(base, requestBody(ids, text))
       const done = await waitForJob(job.id, setStage)
       if (!done.result?.id) throw new Error('A simulação não devolveu identificador.')
       setSimulation(await api(base + '/' + encodeURIComponent(done.result.id)))
@@ -102,10 +120,10 @@ export function HearingPanel({processId, client, theses, edit, docLink}: {proces
     Defina o lado do cliente para simular a audiência.
   </Notice>
 
-  const full = ids.length >= MAX_THESES
+  const full = total >= MAX_THESES
   return <div className="space-y-6">
     <section aria-label="Escolha das teses" className="space-y-3">
-      <SectionTitle count={ids.length} hint={full ? `Limite de ${MAX_THESES} teses atingido.` : `Escolha até ${MAX_THESES} teses.`}>
+      <SectionTitle count={total} hint={full ? `Limite de ${MAX_THESES} teses atingido.` : `Escolha até ${MAX_THESES} teses.`}>
         Teses do cliente · {client}</SectionTitle>
       {theses.length ? <ul className="grid gap-2 md:grid-cols-2">
         {theses.map(arg => {
@@ -126,10 +144,20 @@ export function HearingPanel({processId, client, theses, edit, docLink}: {proces
           </li>
         })}
       </ul> : <Hint>Nenhuma tese confirmada do cliente. Confirme uma tese no Quadro para testá-la.</Hint>}
+      <label className="block space-y-1.5 rounded-xl bg-sunk/60 p-3 ring-1 ring-line">
+        <span className="text-sm font-medium text-ink">Testar tese em rascunho</span>
+        <span className="block text-xs text-mute">Texto livre, sem cadastro no quadro. Conta no limite de {MAX_THESES} teses.</span>
+        <textarea value={draft} rows={2} placeholder="Escreva a tese que quer testar" onChange={e => setDraft(e.target.value)}
+          className={trainField}/>
+        <span className={cn('block text-right text-xs tabular-nums', draftLong ? 'text-danger' : 'text-mute')}>
+          {text.length}/{MAX_DRAFT} caracteres</span>
+      </label>
     </section>
 
     <section aria-label="Preparação da audiência" aria-live="polite" className="space-y-4">
-      {!ids.length ? <Hint>Escolha de 1 a {MAX_THESES} teses para ver os pontos fracos.</Hint>
+      {!total ? <Hint>Escolha de 1 a {MAX_THESES} teses, ou escreva um rascunho, para ver os pontos fracos.</Hint>
+        : overLimit ? <Notice tone="warn">São {total} teses contando o rascunho. O limite é {MAX_THESES}: tire uma tese ou apague o rascunho.</Notice>
+        : draftLong ? <Notice tone="warn">O rascunho tem mais de {MAX_DRAFT} caracteres. Encurte o texto para ver os pontos fracos.</Notice>
         : error ? <Notice tone="danger" role="alert">{error}</Notice>
         : !dossier ? <div role="status" aria-label="Carregando preparação" className="space-y-3">
           <Skeleton className="h-16 rounded-xl"/><Skeleton className="h-32 rounded-xl"/></div>
@@ -138,12 +166,13 @@ export function HearingPanel({processId, client, theses, edit, docLink}: {proces
 
     <section aria-label="Simulação da audiência" className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="primary" disabled={!ids.length || !!stage || blocked} onClick={simulate}>Simular audiência</Button>
+        <Button variant="primary" disabled={!canSimulate || !!stage || blocked} onClick={simulate}>Simular audiência</Button>
         {stage && <span role="status" className="text-sm text-mute">Etapa: {stage}</span>}
       </div>
       {simError && <Notice tone="danger" role="alert">{simError}</Notice>}
       {simulation && <div className="space-y-4">
         <p className="text-xs text-mute">Simulação de {day(simulation.date)}</p>
+        {simulation.rascunho && <p className="text-xs text-ink-2">Tese em rascunho: {simulation.rascunho}</p>}
         <SimulationResult key={simulation.id} processId={processId} simulation={simulation} docLink={docLink}/>
       </div>}
     </section>
@@ -161,6 +190,7 @@ export function HearingPanel({processId, client, theses, edit, docLink}: {proces
               className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-x-3 gap-y-1 rounded-md text-left hover:text-brand">
               <span className="text-sm font-medium text-ink">{day(sim.date)}</span>
               <span className="font-mono text-xs text-mute">{sim.theses.join(', ')}</span>
+              {sim.rascunho && <span className="min-w-0 break-words text-xs text-ink-2">Tese em rascunho: {sim.rascunho}</span>}
               {sim.outdated && <Badge tone="amber">Desatualizada</Badge>}
             </button>
             <RoteiroButton processId={processId} sim={sim}/>
@@ -191,7 +221,7 @@ function ThesisCheck({thesis, dossier}: {thesis: HearingThesis; dossier: Hearing
   const answers = dossier.opposing.filter(o => thesis.rebuts.includes(o.id))
   return <article className="min-w-0 space-y-3 rounded-xl bg-paper p-4 shadow-card ring-1 ring-line">
     <div className="flex flex-wrap items-center gap-1.5">
-      <span className="font-mono text-[11px] text-mute">{thesis.id}</span><Badge tone="muted">{thesis.kind}</Badge>
+      <span className="font-mono text-[11px] text-mute">{thesis.id}</span>{thesis.kind && <Badge tone="muted">{thesis.kind}</Badge>}
     </div>
     <p className="text-sm leading-relaxed text-ink">{thesis.text}</p>
     {weak.length ? <ul className="space-y-2">{weak.map(w => <li key={w.code} className="space-y-1">

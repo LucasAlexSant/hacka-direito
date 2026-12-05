@@ -66,8 +66,9 @@ export type AgendaItem = Task & {process: string; process_number: string | null;
 
 /** Dossiê da audiência (`POST /processes/{id}/hearing/prep`, simulador fase 1): montado sem IA e sem gravação. */
 export type HearingWeakness = {code: string; label: string; detail: string}
-export type HearingThesis = Pick<Argument, 'id' | 'side' | 'kind' | 'text' | 'premises' | 'citations' | 'law' | 'evidence'
-  | 'rebuts' | 'ruled' | 'status'>
+/** `kind` é null na tese em rascunho (`id` `RASCUNHO`, `status` `rascunho`), que não está no quadro. */
+export type HearingThesis = Omit<Pick<Argument, 'id' | 'side' | 'kind' | 'text' | 'premises' | 'citations' | 'law' | 'evidence'
+  | 'rebuts' | 'ruled' | 'status'>, 'kind'> & {kind: Argument['kind'] | null}
 export type HearingDossier = {client: PartySide; adversary: PartySide
   pieces: {id: string; piece: string; side: Side | null; date: string | null; ordem: number; title: string}[]
   missing: string[]; controversies: {texto: string; document: string}[]
@@ -82,7 +83,9 @@ export type HearingClaim = {texto: string; fontes: string[]}
 export type HearingAnswer = {contra: string; texto: string; fontes: string[]}
 export type HearingQuestion = {para: PartySide; texto: string; motivo: string; fontes: string[]}
 /** Simulação gravada (`GET /processes/{id}/hearing/simulations/{sim}`, simulador fase 2). */
-export type HearingSimulation = {id: string; process: string; theses: string[]; client: PartySide; date: string; outdated?: boolean
+/** `rascunho` é o texto da tese em rascunho da simulação, ou null (simulações antigas podem não ter o campo). */
+export type HearingSimulation = {id: string; process: string; theses: string[]; rascunho?: string | null; client: PartySide
+  date: string; outdated?: boolean
   provider: string | null; model: string | null; dossier: HearingDossier
   result: {status: 'generated' | 'unavailable'; roteiro: HearingStep<HearingScript>; temas_sem_prova: HearingStep<HearingClaim>
     por_tese: Record<string, {contra_argumentos: HearingStep<HearingClaim>; respostas: HearingStep<HearingAnswer>

@@ -7,7 +7,7 @@ import type { DocLink, SourceDoc } from '../lib/types'
 import { MAIN } from '../lib/catalog'
 import { AnswerMarkdown, LegalAlert, sourceLink } from '../components/Legal'
 import { Badge, Block, Button, Card, Disclosure, Notice, PageHeader, Select, Table, Timeline } from '../components/ui'
-import { NetworkView } from './Graph'
+import { LazyNetworkView as NetworkView } from '../components/LazyNetwork'
 import { ExtractionPanel } from '../components/Extraction'
 
 type Tone = 'red' | 'amber' | 'green'

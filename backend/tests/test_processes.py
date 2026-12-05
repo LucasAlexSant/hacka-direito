@@ -173,6 +173,35 @@ def test_sample_process_checks_citations_and_links_graph(client):
     assert listed[0]["id"] == item["id"] and listed[0]["alerts"]["alta"] == 4
 
 
+def test_piece_nodes_cite_the_norms_they_use_in_the_graph(client):
+    """A peça é nó do grafo: a aresta DOCUMENT_CITES_NORM diz qual peça cita qual norma, além do resumo da sala."""
+    item = client.post("/api/processes/sample").json()
+    contest = next(d["id"] for d in item["case_documents"] if d["piece"] == "contestação")
+    graph = client.get(f"/api/graph?root={contest}&depth=1").json()
+    cited = {e["target"] for e in graph["edges"] if e["type"] == "DOCUMENT_CITES_NORM" and e["source"] == contest}
+    assert {CC_1916, LGPD} <= cited
+    assert all(e["document"] == contest for e in graph["edges"]
+               if e["type"] == "DOCUMENT_CITES_NORM" and e["source"] == contest)
+    # Reconstruir a sala não duplica as arestas das peças.
+    client.post(f"/api/processes/{item['id']}/documents", files={"file": ("x.txt", b"Sem nada.", "text/plain")})
+    again = client.get(f"/api/graph?root={contest}&depth=1").json()
+    edges = [e["id"] for e in again["edges"] if e["type"] == "DOCUMENT_CITES_NORM" and e["source"] == contest]
+    assert len(edges) == len(set(edges))
+
+
+def test_phase_focus_orders_tabs_and_hides_only_what_is_not_urgent_now(client):
+    item = client.post("/api/processes/sample").json()
+    assert item["focus"]["phase"] is None and item["focus"]["hide"] == [] and len(item["focus"]["tabs"]) == 7
+    done = client.patch(f"/api/processes/{item['id']}", json={"profile": {"phase": "encerrado"}}).json()
+    assert done["focus"]["phase"] == "encerrado" and done["focus"]["tabs"][0] == "andamento"
+    assert "tese_sem_resposta" in done["focus"]["hide"] and done["focus"]["headline"].startswith("Encerrado")
+
+
+def test_phase_focus_keeps_every_tab_and_never_hides_overdue_deadlines():
+    assert all("prazo_vencido" not in hide for _, hide, _ in processes.PHASE_FOCUS.values())
+    assert all(set(tabs) == set(processes.ALL_TABS) for tabs, _, _ in processes.PHASE_FOCUS.values())
+
+
 def test_contract_review_gets_legal_basis_and_litigation(client):
     empty = client.get(f"/api/contracts/{MAIN}/legal").json()
     assert [b["article"] for b in empty["basis"]["RULE-001"]] == ["Art. 412", "Art. 413"]

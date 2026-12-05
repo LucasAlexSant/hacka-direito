@@ -15,7 +15,7 @@ from math import ceil
 from pathlib import PureWindowsPath
 from uuid import uuid4
 
-from . import governance, notes as notelib, permissions, prazos, tasks as tasklib
+from . import cnpj as cnpjlib, governance, notes as notelib, permissions, prazos, tasks as tasklib
 from .config import ROOT
 from .context import search_sections
 from .legal import CF, basis, clean, find_article, rank_articles, references, summary_text, verify
@@ -349,21 +349,42 @@ def pdf_pages(payload):
     return body["pages"]
 
 
+def decode_text(payload):
+    """Texto de TXT, Markdown ou JSON. Aceita UTF-8 (com ou sem BOM), UTF-16 com BOM e cp1252. Recusa binário:
+    antes, qualquer sequência de bytes virava texto com caracteres trocados e entrava na sala sem aviso."""
+    if payload[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        try:
+            return payload.decode("utf-16")
+        except UnicodeDecodeError as exc:
+            raise UploadError(422, "Não foi possível ler o texto deste arquivo. Salve em UTF-8.") from exc
+    if b"\x00" in payload[:8192]:
+        raise UploadError(422, "O arquivo parece binário, não texto. Envie TXT, Markdown ou JSON, ou um PDF com camada de texto.")
+    try:
+        return payload.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    try:
+        return payload.decode("cp1252")
+    except UnicodeDecodeError as exc:
+        raise UploadError(422, "Codificação não reconhecida. Salve o arquivo em UTF-8.") from exc
+
+
 def read(name, payload):
-    """Texto da peça e, para PDF, o texto de cada página."""
+    """Texto da peça e, para PDF, o texto de cada página. Confere o formato antes de gastar a leitura."""
     ext = PureWindowsPath(name).suffix.lower()
     if ext not in FORMATS:
         raise UploadError(415, "Envie PDF, TXT, Markdown ou JSON.")
+    if not payload:
+        raise UploadError(422, "O arquivo está vazio.")
     if ext == ".pdf":
+        if b"%PDF-" not in payload[:1024]:
+            raise UploadError(422, "O arquivo não é um PDF válido.")
         pages = pdf_pages(payload)
         text = "\n\n".join(pages)
         if len(text.strip()) < 40:
             raise UploadError(422, "O PDF não tem camada de texto (provavelmente digitalizado). Envie uma versão pesquisável.")
         return text, pages
-    try:
-        text = payload.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = payload.decode("cp1252", errors="replace")
+    text = decode_text(payload)
     if ext == ".json":
         try:
             data = json.loads(text)
@@ -439,6 +460,20 @@ def client_or_422(side):
 def can_see(record, actor):
     """Sala visível ao ator: quem está na equipe, ou perfil com `process:all`."""
     return actor in record.get("members", []) or "process:all" in permissions.permissions(actor)
+
+
+def hidden_nodes(s, actor):
+    """Ids do grafo que o ator não pode ver: salas fora da equipe, com as peças e os argumentos delas. Partes e
+    fornecedores continuam visíveis, porque são entidades compartilhadas com os contratos."""
+    hidden = set()
+    rooms = set()
+    for record in s.all("processes"):
+        if not can_see(record, actor):
+            rooms.add(record["id"])
+            hidden.add(record["id"])
+            hidden.update(record.get("documents") or [])
+    hidden.update(a["id"] for a in s.all("arguments") if a.get("process") in rooms)
+    return hidden
 
 
 def find_by_number(s, number):
@@ -828,6 +863,48 @@ def readiness(s, record, situated):
             "items": [{"key": key, "label": label, "done": done} for key, label, done in items]}
 
 
+# Foco por fase: abas na ordem em que importam, pendências que saem do Painel e a frase de orientação. Nada é apagado:
+# a interface guarda a opção "Mostrar tudo". Prazo vencido nunca sai, em nenhuma fase.
+ALL_TABS = ("painel", "andamento", "teses", "analises", "prazos", "fundamentos", "relacoes")
+PHASE_FOCUS = {
+    "pré-processual": (("painel", "teses", "prazos", "relacoes", "analises", "fundamentos", "andamento"),
+                       ("tese_sem_resposta", "consistencia_desatualizada"),
+                       "Antes da distribuição: a ficha, as teses e o prazo de protocolo vêm primeiro."),
+    "postulatória": (("painel", "prazos", "teses", "analises", "fundamentos", "andamento", "relacoes"),
+                     ("consistencia_desatualizada",),
+                     "Resposta e réplica: confira o prazo, as teses sem resposta e as normas citadas."),
+    "saneamento": (("painel", "prazos", "teses", "fundamentos", "analises", "andamento", "relacoes"),
+                   ("consistencia_desatualizada",),
+                   "Saneamento: pontos controvertidos, provas e prazos de manifestação."),
+    "instrutória": (("painel", "prazos", "teses", "analises", "andamento", "fundamentos", "relacoes"),
+                    ("consistencia_desatualizada",),
+                    "Instrução: prova, perícia e audiência. O simulador de audiência fica na aba Teses."),
+    "decisória": (("painel", "analises", "teses", "fundamentos", "prazos", "andamento", "relacoes"),
+                  ("propostas",),
+                  "Aguardando decisão: revise a decisão, os fundamentos e as teses que ela deve tratar."),
+    "recursal": (("painel", "prazos", "teses", "fundamentos", "analises", "andamento", "relacoes"),
+                 ("tese_sem_resposta", "consistencia_desatualizada"),
+                 "Recurso: prazo recursal, teses da decisão e fundamentos. Confira o cabimento antes."),
+    "cumprimento de sentença": (("painel", "prazos", "andamento", "relacoes", "fundamentos", "analises", "teses"),
+                                ("tese_sem_resposta", "consistencia_desatualizada"),
+                                "Cumprimento: prazos, bens e andamento. As teses de mérito já estão decididas."),
+    "execução": (("painel", "prazos", "andamento", "relacoes", "fundamentos", "analises", "teses"),
+                 ("tese_sem_resposta", "consistencia_desatualizada"),
+                 "Execução: penhora, prazos e andamento. Teses de mérito já não mudam o resultado."),
+    "encerrado": (("andamento", "fundamentos", "painel", "relacoes", "prazos", "teses", "analises"),
+                  ("tese_sem_resposta", "consistencia_desatualizada", "propostas", "ficha_incompleta"),
+                  "Encerrado: consulta e histórico. Use a aba Andamento para o que foi decidido."),
+}
+NO_PHASE_FOCUS = (ALL_TABS, (), "Defina a fase atual na ficha para o Painel mostrar só o que importa agora.")
+
+
+def focus(record):
+    """Foco da sala para a fase atual: ordem das abas, códigos de pendência que saem do Painel e a orientação."""
+    phase = {**EMPTY_PROFILE, **(record.get("profile") or {})}.get("phase")
+    tabs, hide, headline = PHASE_FOCUS.get(phase, NO_PHASE_FOCUS)
+    return {"phase": phase, "headline": headline, "tabs": list(tabs), "hide": list(hide)}
+
+
 def pendencias(s, record):
     """Pendências da sala, sem IA, do mais grave ao menos grave. Só entram itens com contagem > 0. `tab` é a aba da
     sala que resolve o item (a mesma chave de RoomTab em index.tsx) e `ids` lista os registros envolvidos."""
@@ -1020,6 +1097,8 @@ def refresh(s, process_id, changed=True):
             if doc_id not in entry["documents"]:
                 entry["documents"].append(doc_id)
     datajud_alerts = [{"documents": [], **a} for a in record.get("alerts", []) if a.get("kind") == "movimentação_nova"]
+    # Situação do CNPJ vem de consulta feita pela equipe: recalculada aqui, como os demais alertas da sala.
+    cnpj_alerts = cnpjlib.alerts(record.get("cnpj_checks") or {}, parties)
 
     suppliers = list(dict.fromkeys(p["entity"] for p in parties if p.get("entity_type") == "Supplier"))
     # Contrato informado pela equipe prevalece sobre a ligação automática do mesmo contrato.
@@ -1057,17 +1136,21 @@ def refresh(s, process_id, changed=True):
             seen.add((event["date"], event["text"]))
             timeline.append(event)
 
+    piece_ids = {doc_id for doc_id, _, _ in pieces}
     for edge in s.all("relationships"):
-        if edge["source"] == process_id and edge["type"] in ROOM_EDGES:
+        if (edge["source"] == process_id and edge["type"] in ROOM_EDGES) or (
+                edge["type"] == "DOCUMENT_CITES_NORM" and edge["source"] in piece_ids):
             s.drop("relationships", edge["id"])
     for item in norms:
         if item["places"] and s.norm(item["id"]):
             place = item["places"][0]
             s.edge(process_id, item["id"], "CASE_CITES_NORM", place["document"], place["section"], method="extração")
+            cite_from_pieces(s, item)
     for item in precedents:
         if item.get("id") and item["places"] and s.norm(item["id"]):
             place = item["places"][0]
             s.edge(process_id, item["id"], "CASE_CITES_PRECEDENT", place["document"], place["section"], method="extração")
+            cite_from_pieces(s, item)
     for party in parties:
         if party.get("entity"):
             doc_id = party["documents"][0] if party["documents"] else None
@@ -1090,7 +1173,7 @@ def refresh(s, process_id, changed=True):
     record = save(s, process_id, number=number, cnj=cnj, numbers=numbers, court=court, classe=classe, value=value,
                   title=title, client=client, parties=parties, norms=norms, precedents=precedents,
                   unresolved=unresolved,
-                  alerts=sorted([*datajud_alerts, *alerts.values()], key=lambda a: LEVEL_ORDER.get(a["level"], 3)),
+                  alerts=sorted([*datajud_alerts, *cnpj_alerts, *alerts.values()], key=lambda a: LEVEL_ORDER.get(a["level"], 3)),
                   timeline=timeline[:200], deadlines=deadlines, requests=requests, suppliers=suppliers,
                   contracts=list(links), contract_links=[{"id": link["id"], "reason": link["reason"], "method": link["method"]}
                                                          for link in links.values()],
@@ -1099,6 +1182,16 @@ def refresh(s, process_id, changed=True):
     # Prazos das decisões (peças de juízo) viram propostas de tarefa; idempotente.
     tasklib.suggest(s, record)
     return record
+
+
+def cite_from_pieces(s, item):
+    """Liga cada peça à norma ou ao precedente que ela cita, na primeira seção em que aparece. A aresta da sala
+    (`CASE_CITES_*`) continua como resumo; a da peça diz quem cita o quê no grafo."""
+    first = {}
+    for place in item["places"]:
+        first.setdefault(place["document"], place["section"])
+    for doc_id, section in first.items():
+        s.edge(doc_id, item["id"], "DOCUMENT_CITES_NORM", doc_id, section, method="extração")
 
 
 def merge_items(pieces, field, key):

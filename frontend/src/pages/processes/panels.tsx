@@ -5,7 +5,7 @@ import { checkOrder, checkTone, lawState, verdictTone } from '../../lib/catalog'
 import { cn, percent, plural, type Row } from '../../lib/utils'
 import type { Analysis, CaseDocument, DocLink, Tone } from '../../lib/types'
 import { Badge, Block, Button, Hint, Notice, SectionTitle, Segmented } from '../../components/ui'
-import { NetworkView } from '../Graph'
+import { LazyNetworkView as NetworkView } from '../../components/LazyNetwork'
 import { PieceTag } from './CaseFiles'
 import { AnalysesPanel } from './analyses'
 

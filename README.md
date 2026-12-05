@@ -82,7 +82,7 @@ Leia o ambiente do processo ou o `.env` da raiz (modelo em `.env.example`).
 | Variável | Efeito | Padrão |
 | --- | --- | --- |
 | `LEXGRAPH_DATE` | Data de referência do cenário | data do sistema (os scripts usam 2026-12-05) |
-| `LEXGRAPH_APPROVED_PROVIDERS` | Provedores que podem receber dados: `neuralake`, `local`, `typesafe`, `datajud`, `webhook` | vazio: nenhum |
+| `LEXGRAPH_APPROVED_PROVIDERS` | Provedores que podem receber dados: `neuralake`, `local`, `typesafe`, `datajud`, `brasilapi`, `webhook` | vazio: nenhum |
 | `NEURALAKE_API_KEY` | Chave do NeuraLake | — |
 | `LEXGRAPH_LLM_ORDER` | Ordem de tentativa dos modelos de IA | `neuralake` |
 | `LEXGRAPH_LOCAL_LLM_URL`, `LEXGRAPH_LOCAL_LLM_KEY`, `LEXGRAPH_LOCAL_LLM_MODEL` | Modelo local com API de chat compatível com a da OpenAI (URL completa do endpoint) | — |
@@ -101,7 +101,7 @@ Leia o ambiente do processo ou o `.env` da raiz (modelo em `.env.example`).
 
 ### Governança de dados
 
-- **Aprovação.** Um provedor só recebe dados se estiver em `LEXGRAPH_APPROVED_PROVIDERS`. A mesma regra vale para NeuraLake, modelo local, Jev, DataJud e webhook.
+- **Aprovação.** Um provedor só recebe dados se estiver em `LEXGRAPH_APPROVED_PROVIDERS`. A mesma regra vale para NeuraLake, modelo local, Jev, DataJud, BrasilAPI e webhook.
 - **Mascaramento.** Antes do envio, CPF, e-mail, telefone e nomes de pessoas físicas das partes saem como rótulos. Empresas não são mascaradas.
 - **Registro.** Cada tentativa de envio fica em `GET /api/governance/transmissions`: provedor, finalidade, fontes, bytes, hash SHA-256, quantidade de dados mascarados e status. Cada chamada de modelo fica em `GET /api/governance/llm-calls`, com modelo, versão do prompt, tokens e latência. `GET /api/governance/providers` mostra quais provedores estão aprovados.
 - **Ordem e falha.** Com `LEXGRAPH_LLM_ORDER=local,neuralake`, o modelo local é tentado primeiro. Uma falha passa ao provedor seguinte, e a resposta traz as tentativas em `telemetry.attempts`.
@@ -191,6 +191,14 @@ As leis enviadas à IA vêm sempre de caminhos do grafo que partem do processo:
 
 A resposta traz o caminho de cada lei. Ela também lista as leis ou súmulas que a IA mencionou e que não estão nas fontes nem na peça.
 
+**Anexos.** Antes de ler, a API confere o formato. Um PDF sem o cabeçalho `%PDF-` é recusado sem gastar o processo de leitura. TXT, Markdown e JSON aceitam UTF-8 (com ou sem BOM), UTF-16 com BOM e cp1252; conteúdo binário ou codificação não reconhecida é recusado com o motivo. Arquivo vazio ou acima de 15 MiB também é recusado. A interface envia no máximo 10 arquivos por vez. A leitura de PDF roda fora do loop da API, então um arquivo lento não trava as outras telas.
+
+**Peças no grafo.** Cada peça é um nó `Document`, ligada à sala por `CASE_HAS_DOCUMENT`. Além do resumo da sala (`CASE_CITES_NORM`, `CASE_CITES_PRECEDENT`), a peça tem a própria aresta `DOCUMENT_CITES_NORM` para cada norma ou precedente que cita, na seção onde aparece. Assim, o grafo responde qual peça cita qual dispositivo. Recalcular a sala substitui essas arestas, sem duplicar.
+
+**Foco por fase.** A ficha define a fase (`processes.PHASE_FOCUS`). Cada fase põe em primeiro as abas que importam naquele momento, tira do Painel as pendências que não são urgentes ali (por exemplo, teses sem resposta depois do encerramento) e mostra uma frase de orientação. Nada é apagado: o botão **Mostrar tudo** na faixa acima das abas desliga o foco, e a escolha fica salvo no navegador. Prazo vencido nunca sai do Painel, em nenhuma fase. Sem fase definida, a sala mostra a ordem padrão e pede a fase na ficha.
+
+**Situação do CNPJ.** Com o provedor `brasilapi` aprovado, **Consultar situação do CNPJ** no menu da sala consulta a Receita Federal pela BrasilAPI (`POST /api/processes/{id}/cnpj`). Só o CNPJ das partes com dígitos verificadores válidos sai, sem nome, CPF ou texto de peça. A situação fica na sala, e situação baixada (alerta alto), inapta, suspensa ou nula (alerta médio) vira alerta. Cada consulta aparece em `GET /api/governance/transmissions`. Sem provedor aprovado, a rota responde `503`.
+
 **Quadro de argumentos.** `POST /api/processes/{id}/documents/{doc}/arguments/extract` lê uma peça de polo (teses) ou do juízo (decisão) como tarefa. As teses voltam como propostas: ficam fora do grafo até `POST /api/processes/{id}/arguments/confirm`. Cada tese traz texto, tipo (fato, direito ou preliminar), seção da peça e provas. Uma prova só vale se o trecho aparece literalmente na seção indicada. Seção inexistente e rebate para tese que não é da parte contrária são descartados. Teses cadastradas à mão (`POST /api/processes/{id}/arguments`) já nascem confirmadas.
 
 O status é calculado na leitura, não gravado: proposta, alegada, impugnada (a outra parte rebateu), sem impugnação (a outra parte se manifestou depois sem rebater), acolhida, rejeitada ou prejudicada. Os três últimos vêm da decisão do juízo. A proposta de resultado só vira decisão com `PATCH /api/arguments/{arg}` e `accept_ruling=true`.
@@ -271,7 +279,7 @@ No Linux e macOS, use `.venv/bin/python -m pytest backend/tests -q`. A suíte co
 - Perfis são simulados: o login escolhe um perfil de demonstração, sem senha. Em produção, a identidade precisa vir de um provedor real (OIDC ou SSO), que não está integrado.
 - Ingestão local aceita TXT, Markdown e JSON em UTF-8, até 1 MiB. A extração cobre um conjunto fixo de campos contratuais e exige confirmação humana. Um documento sem esses campos entra para consulta e revisão.
 - A publicação de políticas é genérica (minuta, simulação e publicação por família), mas a tela de impacto ainda mostra o limite de multa, e não há editor de regras na interface: ele existe só na API. O acervo e a busca são dimensionados para uma demonstração local. O índice lexical, a persistência e a recuperação ficam em módulos próprios para futura substituição por infraestrutura corporativa.
-- Sala do processo: `GET /api/graph` ainda mostra os nós `LegalCase` de qualquer sala, inclusive as que o ator não vê. A consistência dos argumentos ainda lê só a peça principal (a primeira em ordem de protocolo). A análise com IA lê trechos de todas as peças, por busca nas seções, e não a peça inteira. Segredo de justiça é definido na criação da sala e não muda pela interface.
+- Sala do processo: `GET /api/graph`, a busca do grafo, o detalhe de nó e o painel de base legal do contrato escondem as salas que o ator não vê, com as peças e os argumentos delas. Partes e fornecedores continuam visíveis por serem entidades dos contratos. A consistência dos argumentos ainda lê só a peça principal (a primeira em ordem de protocolo). A análise com IA lê trechos de todas as peças, por busca nas seções, e não a peça inteira. Segredo de justiça é definido na criação da sala e não muda pela interface.
 - Quadro de argumentos: as teses são propostas do modelo e só entram no grafo depois de confirmadas pela pessoa. A interface ainda não cadastra tese à mão (a API cadastra). Enquanto a proposta de decisão não for aceita, a tese mantém o status que tinha antes da decisão. A extração lê cada peça inteira em blocos de 12 000 caracteres, sem resumo prévio.
 - A extração de processos é heurística. Ela funciona com peças em português com títulos em caixa alta ou partes rotuladas (`Autor:`, `Ré:`). PDFs digitalizados sem camada de texto não são lidos, porque não há OCR. Os prazos mencionados nas peças são transcritos, não calculados. Só as tarefas calculam o vencimento, e apenas com início, quantidade e unidade informados pela pessoa. O feriado local entra só se estiver em `data/feriados.json`; sem ele, a contagem considera apenas os feriados nacionais. A ausência de uma súmula no acervo pode refletir só uma lacuna do acervo importado.
 - A consistência dos argumentos depende da resposta do modelo. Uma chamada pode trazer lista vazia ou premissas fora do formato: o sistema tenta de novo e marca como parcial a análise em que um polo continua sem argumentos. Com o Jev desativado, nenhuma premissa é confirmada contra as fontes.

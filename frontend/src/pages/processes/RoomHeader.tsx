@@ -24,6 +24,10 @@ export function RoomHeader({item, revision, busy, run, remove, docLink, pieces, 
   const critical = (item.alerts || []).filter((a: Row) => a.level === 'alta').length
   const datajud = useData<Row | null>(item.number ? '/processes/cnj?number=' + encodeURIComponent(item.number) : '', null, revision)
   const canSync = Boolean(item.number) && datajud?.datajud === true
+  // Consulta da situação do CNPJ: só aparece com o provedor BrasilAPI aprovado e uma parte com CNPJ declarado.
+  const providers = useData<Row | null>('/governance/providers', null, revision)
+  const canCheckCnpj = Array.isArray(providers?.approved) && providers.approved.includes('brasilapi')
+    && (item.parties || []).some((p: Row) => Boolean(p.cnpj))
   const profile: Row = item.profile || {}
   const opposite = clientSide === 'Polo ativo' ? 'Polo passivo' : 'Polo ativo'
 
@@ -74,6 +78,8 @@ export function RoomHeader({item, revision, busy, run, remove, docLink, pieces, 
             <MenuItem onClick={e => menuAction(e, () => edit('equipe'))} disabled={busy}>Equipe</MenuItem>
             {canSync && <MenuItem onClick={e => menuAction(e, () => run(path + '/datajud', {}, 'Sincronização com o DataJud'))} disabled={busy}>
               Sincronizar com o DataJud</MenuItem>}
+            {canCheckCnpj && <MenuItem onClick={e => menuAction(e, () => run(path + '/cnpj', {}, 'Consulta da situação do CNPJ'))} disabled={busy}>
+              Consultar situação do CNPJ</MenuItem>}
             <MenuItem danger onClick={e => menuAction(e, remove)} disabled={busy}><Trash2 size={14} aria-hidden="true"/>Remover sala</MenuItem>
           </div>
         </details>

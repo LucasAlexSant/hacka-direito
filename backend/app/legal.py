@@ -555,8 +555,14 @@ def listing(items):
     return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} e {items[-1]}"
 
 
-def contract_legal(s, contract):
-    """Base legal por regra e alertas jurídicos do contrato (litígios e normas citadas)."""
+def room_visible(record, actor):
+    """Sala que o ator pode ver: está na equipe ou tem `process:all`. Sem ator (uso interno), tudo é visível."""
+    return actor is None or actor in record.get("members", []) or "process:all" in permissions.permissions(actor)
+
+
+def contract_legal(s, contract, actor=None):
+    """Base legal por regra e alertas jurídicos do contrato (litígios e normas citadas). Com `actor`, salas fora da
+    equipe não aparecem nem como litígio nem como alerta: número, classe e valor da causa são dados da sala."""
     corpus = s.corpus
     found = basis(corpus)
     rules = {r["key"]: r for r in live_rules(s)}
@@ -574,7 +580,7 @@ def contract_legal(s, contract):
     for p in s.all("processes"):
         direct = contract["id"] in p.get("contracts", [])
         party = contract["supplier"] in p.get("suppliers", [])
-        if not (direct or party):
+        if not (direct or party) or not room_visible(p, actor):
             continue
         processes.append({k: p.get(k) for k in ("id", "number", "classe", "piece", "value", "court", "document")})
         label = p.get("number") or p["id"]

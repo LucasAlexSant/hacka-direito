@@ -92,7 +92,7 @@ export function OverviewPanel({item, tasks, pieces, docLink, revision, busy, run
   const riskText = risks.find(([v]) => v === profile.risk)?.[1]
   const areaText = areas.find(([v]) => v === profile.area)?.[1]
 
-  return <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+  return <div className="grid items-start gap-8 @3xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
     <div className="min-w-0 space-y-8">
       <section aria-labelledby="pendencias-title" className="space-y-3 rounded-2xl bg-sunk/50 p-5 ring-1 ring-line">
         <SectionTitle count={pendencias.length}><span id="pendencias-title">Pendências</span></SectionTitle>

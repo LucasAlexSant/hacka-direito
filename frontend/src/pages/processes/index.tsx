@@ -3,7 +3,8 @@ import { motion } from 'motion/react'
 import { BadgeCheck, FileSearch, Network, Plus, Sparkles, TriangleAlert, UploadCloud, type LucideIcon } from 'lucide-react'
 import { api, currentProfile, useData, useDataState, waitForJob } from '../../lib/api'
 import { cn, type Row } from '../../lib/utils'
-import type { Analysis, CaseDocument, DocLink, Run, Task } from '../../lib/types'
+import { phaseLabel } from '../../lib/catalog'
+import type { Analysis, CaseDocument, DocLink, Focus, Pendencia, Run, Task } from '../../lib/types'
 import { Button, Disclosure, Notice, PageHeader, Skeleton, Tabs } from '../../components/ui'
 import { CaseFiles } from './CaseFiles'
 import { NewRoomWizard, emptyWizard, type WizardDraft } from './NewRoomWizard'
@@ -187,9 +188,9 @@ function DetailSkeleton() {
   </div>
 }
 
-/** Verdadeiro a partir de `xl` (1280 px): a coluna Autos fica ao lado das abas. Abaixo disso, vira um bloco recolhível. */
+/** Verdadeiro a partir de `2xl` (1536 px): a coluna Autos fica ao lado das abas. Abaixo disso, vira um bloco recolhível. */
 function useWide() {
-  const query = '(min-width: 1280px)'
+  const query = '(min-width: 1536px)'
   const [wide, setWide] = useState(() => window.matchMedia(query).matches)
   useEffect(() => {
     const media = window.matchMedia(query)
@@ -224,6 +225,13 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
   const [openDoc, setOpenDoc] = useState<string | null>(null)
   const [attaching, setAttaching] = useState(false)
   const [failures, setFailures] = useState<string[]>([])
+  // Foco por fase: ordem das abas e pendências fora do Painel. "Mostrar tudo" desliga e fica salvo neste navegador.
+  const [focusOn, setFocusOn] = useState(() => localStorage.getItem('lexgraph.foco') !== 'desligado')
+  function toggleFocus() {
+    const next = !focusOn
+    setFocusOn(next)
+    localStorage.setItem('lexgraph.foco', next ? 'ligado' : 'desligado')
+  }
   const pieces = useMemo(() => new Map<string, CaseDocument>((item.case_documents || []).map((d: CaseDocument) => [d.id, d] as const)),
     [item.case_documents])
   const norms: Row[] = item.norms || []
@@ -295,6 +303,13 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
     ['teses', 'Teses', theses ? theses.sem_resposta || thesesTotal : undefined], ['analises', 'Análises'],
     ['prazos', 'Prazos', openTasks.length], ['fundamentos', 'Fundamentos', issues || norms.length + precedents.length],
     ['relacoes', 'Relações']]
+  const focus: Focus | undefined = item.focus
+  const phaseFocus = focusOn && focus ? focus : null
+  const orderedTabs = phaseFocus ? [...tabs].sort((a, b) => phaseFocus.tabs.indexOf(a[0]) - phaseFocus.tabs.indexOf(b[0])) : tabs
+  // O Painel recebe só as pendências que importam na fase; a lista completa continua no servidor.
+  const viewItem: Row = phaseFocus
+    ? {...item, pendencias: (item.pendencias || []).filter((p: Pendencia) => !phaseFocus.hide.includes(p.code))}
+    : item
   /** Coluna Autos: fica ao lado das abas em `xl` e, abaixo disso, vira um bloco recolhível acima das abas. */
   const autos = <>
     {failures.length > 0 && <Notice tone="danger" role="alert" onClose={() => setFailures([])}>
@@ -305,7 +320,7 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
   </>
 
   let panel: ReactNode
-  if (tab === 'painel') panel = <OverviewPanel item={item} tasks={tasks} pieces={pieces} docLink={docLink} revision={revision}
+  if (tab === 'painel') panel = <OverviewPanel item={viewItem} tasks={tasks} pieces={pieces} docLink={docLink} revision={revision}
     busy={busy} run={run} roles={roles} go={go} analyze={analyze} prepareHearing={prepareHearing} edit={edit} attach={attach}
     openPiece={id => setOpenDoc(id)} openContract={openContract}/>
   else if (tab === 'andamento') panel = <AndamentoPanel item={item} tasks={tasks} pieces={pieces} docLink={docLink}
@@ -331,12 +346,19 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
       <SituationStrip item={item} run={run} busy={busy} go={go} edit={edit}/>
     </section>
 
-    <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
-      <div className="min-w-0 space-y-4">
-        {!wide && <Disclosure summary={<span>Autos · {docs.length} {docs.length === 1 ? 'peça' : 'peças'}</span>}
+    <div className="grid items-start gap-5 2xl:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="@container min-w-0 space-y-4">
+        {!wide &&<Disclosure summary={<span>Autos · {docs.length} {docs.length === 1 ? 'peça' : 'peças'}</span>}
           open={unreviewed > 0}>{autos}</Disclosure>}
         <section className="min-w-0 overflow-hidden rounded-2xl bg-paper shadow-card ring-1 ring-line">
-          <Tabs tabs={tabs} value={tab} onChange={go} label="Seções do processo"/>
+          {focus && <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-sunk/50 px-6 py-3 text-sm md:px-7">
+            <p className="min-w-0 text-ink-2">
+              <span className="font-semibold text-ink">{focusOn ? 'Foco da fase' : 'Todas as informações'}{focus.phase ? ` · ${phaseLabel(focus.phase)}` : ''}</span>
+              {focusOn ? ` — ${focus.headline}` : ' — ordem e filtros padrão.'}
+            </p>
+            <Button size="sm" variant="link" onClick={toggleFocus}>{focusOn ? 'Mostrar tudo' : 'Usar o foco da fase'}</Button>
+          </div>}
+          <Tabs tabs={orderedTabs} value={tab} onChange={go} label="Seções do processo"/>
           <div role="tabpanel" id={'panel-' + tab} aria-labelledby={'tab-' + tab} className="min-w-0 p-6 md:p-7">
             <motion.div key={tab} initial={{opacity: 0, y: 6}} animate={{opacity: 1, y: 0}} transition={{duration: 0.2, ease: [0.2, 0.7, 0.2, 1]}}>
               {panel}
@@ -344,7 +366,7 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
           </div>
         </section>
       </div>
-      {wide && <aside className="min-w-0 space-y-3 xl:sticky xl:top-24">{autos}</aside>}
+      {wide && <aside className="min-w-0 space-y-3 2xl:sticky 2xl:top-24">{autos}</aside>}
     </div>
     {editing && <EditProfile item={item} roles={roles} revision={revision} today={item.today || ''} section={editing.section}
       refresh={refresh} close={() => setEditing(null)}/>}

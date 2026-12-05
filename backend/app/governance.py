@@ -16,7 +16,8 @@ from fastapi import HTTPException
 from .config import setting
 from .store import today
 
-PROVIDER_LABELS = {"neuralake": "NeuraLake", "local": "Modelo local", "typesafe": "TypeSafe (Jev)"}
+PROVIDER_LABELS = {"neuralake": "NeuraLake", "local": "Modelo local", "typesafe": "TypeSafe (Jev)",
+                   "brasilapi": "BrasilAPI (situação do CNPJ)"}
 CPF = re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b|\b\d{11}\b")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 PHONE = re.compile(r"\(\d{2}\)\s?9?\d{4}-\d{4}\b|\b\d{2}\s9\d{4}-\d{4}\b")

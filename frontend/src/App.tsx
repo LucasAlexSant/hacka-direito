@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Check, RefreshCw, Trash2 } from 'lucide-react'
 import { api, currentProfile, download, LOAD_FAILED, login, useData } from './lib/api'
@@ -14,10 +14,15 @@ import { Processes, type RoomTab } from './pages/processes'
 import { Agenda } from './pages/Agenda'
 import { NoteAction } from './pages/processes/notes'
 import { Knowledge } from './pages/Documents'
-import { Decisions, Impact, Policies } from './pages/Governance'
-import { GraphPage } from './pages/Graph'
-import { ContextPanel } from './pages/Context'
-import { Audit, Evaluation, Settings } from './pages/Operations'
+// Páginas pesadas ou pouco usadas saem do pacote inicial (o grafo carrega @xyflow/react, uma biblioteca grande).
+const GraphPage = lazy(() => import('./pages/Graph').then(m => ({default: m.GraphPage})))
+const ContextPanel = lazy(() => import('./pages/Context').then(m => ({default: m.ContextPanel})))
+const Audit = lazy(() => import('./pages/Operations').then(m => ({default: m.Audit})))
+const Evaluation = lazy(() => import('./pages/Operations').then(m => ({default: m.Evaluation})))
+const Settings = lazy(() => import('./pages/Operations').then(m => ({default: m.Settings})))
+const Decisions = lazy(() => import('./pages/Governance').then(m => ({default: m.Decisions})))
+const Impact = lazy(() => import('./pages/Governance').then(m => ({default: m.Impact})))
+const Policies = lazy(() => import('./pages/Governance').then(m => ({default: m.Policies})))
 
 const empty: Row = {}
 const SOURCE_ACT = 'https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm'
@@ -174,6 +179,7 @@ export function App() {
       <Topbar onSearch={() => setPalette(true)} guided={guided} toggleGuide={() => guide(guided ? -1 : 0)}/>
       <main className={cn('mx-auto flex w-full min-w-0 max-w-[1320px] flex-1 flex-col gap-6 px-4 py-8 md:px-8 md:py-10', guided && 'pb-56 lg:pb-44')}>
         {error && <Notice tone="danger" role="alert" onClose={() => setError('')}>{error}</Notice>}
+        <Suspense fallback={<p role="status" className="text-sm text-mute">Carregando a página…</p>}>
         {loadError && <Notice tone="danger" role="alert" action={<Button size="sm" onClick={() => setRevision(n => n + 1)}>Tentar novamente</Button>}>
           Não foi possível carregar os dados: {loadError}</Notice>}
         {busy && <Notice tone="brand" role="status" icon={<RefreshCw size={15} className="animate-spin"/>}>{busy} em andamento…</Notice>}
@@ -211,6 +217,7 @@ export function App() {
           {page === 'evaluation' && <Evaluation revision={revision} busy={!!busy} run={run}/>}
           {page === 'settings' && <Settings demo={demo} busy={!!busy} reset={resetDemo}/>}
         </motion.div>
+        </Suspense>
       </main>
     </div>
 

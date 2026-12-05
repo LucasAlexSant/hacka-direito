@@ -16,9 +16,10 @@ from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFi
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, model_validator
 
-from . import auth, contracts as contractlib, datajud, exports, extraction, governance, jobs as jobslib, llm, notify
+from . import auth, cnpj as cnpjlib, contracts as contractlib, datajud, exports, extraction, governance, jobs as jobslib, llm, notify
 from . import arguments as argslib, notes as notelib, prazos, consistency, hearing, permissions, tasks as tasklib
 from . import processes as cases
 from .config import ROOT, setting
@@ -235,6 +236,7 @@ def create_app(db=engine, corpus=None):
                              [{"id": pid, "label": label, "approved": governance.approved(pid),
                                "configured": pid != "webhook" or notify.enabled()}
                               for pid, label in (("typesafe", "TypeSafe (Jev)"), ("datajud", "DataJud"),
+                                                 ("brasilapi", "BrasilAPI (situação do CNPJ)"),
                                                  ("webhook", "Webhook de notificações"))]}
 
     @app.get("/api/governance/transmissions", tags=["Governança"])
@@ -534,11 +536,11 @@ def create_app(db=engine, corpus=None):
                                         for doc_id in result["sources"]]}
 
     @app.get("/api/contracts/{id}/legal", tags=["Contratos"])
-    def contract_basis(id: str):
+    def contract_basis(id: str, actor: auth.Actor):
         """Base legal de cada regra (dispositivos do acervo) e alertas jurídicos: litígios com o fornecedor
-        e normas revogadas citadas no contrato."""
+        e normas revogadas citadas no contrato. Só aparecem as salas que o ator pode ver."""
         with session() as s:
-            return contract_legal(s, get(s, "contracts", id))
+            return contract_legal(s, get(s, "contracts", id), actor)
 
     @app.get("/api/contracts/{id}/opinion.docx", tags=["Contratos"])
     def opinion_docx(id: str):
@@ -587,7 +589,8 @@ def create_app(db=engine, corpus=None):
                                                                            "supplier": c["supplier"]}
                                     for id in record["contracts"]},
                 "today": today(), "situation": situated,
-                "readiness": cases.readiness(s, record, situated), "pendencias": cases.pendencias(s, record)}
+                "readiness": cases.readiness(s, record, situated), "pendencias": cases.pendencias(s, record),
+                "focus": cases.focus(record)}
 
     def room(s, id, actor, write=False):
         """Sala acessível ao ator. Quem não está na equipe e não tem `process:all` recebe 404, para não revelar
@@ -701,7 +704,7 @@ def create_app(db=engine, corpus=None):
         payload = await file.read(cases.MAX_BYTES + 1)
         if len(payload) > cases.MAX_BYTES:
             raise HTTPException(413, "O limite é 15 MiB.")
-        text, pages = cases.read(name, payload)
+        text, pages = await run_in_threadpool(cases.read, name, payload)
         with session(True) as s:
             record, doc, matched = cases.attach(s, name, text, PureWindowsPath(name).suffix.lower(), len(payload),
                                                 pages, actor, piece=blank(piece), side=blank(side), filed=blank(filed))
@@ -825,7 +828,7 @@ def create_app(db=engine, corpus=None):
         payload = await file.read(cases.MAX_BYTES + 1)
         if len(payload) > cases.MAX_BYTES:
             raise HTTPException(413, "O limite é 15 MiB.")
-        text, pages = cases.read(name, payload)
+        text, pages = await run_in_threadpool(cases.read, name, payload)
         with session(True) as s:
             room(s, id, actor, write=True)
             record, doc = cases.add_document(s, id, name, text, PureWindowsPath(name).suffix.lower(), len(payload),
@@ -1302,6 +1305,40 @@ def create_app(db=engine, corpus=None):
 
         return jobs.submit("consistencia", key, actor, work)
 
+    @app.post("/api/processes/{id}/cnpj", tags=["Processos"])
+    def check_cnpj(id: str, actor: auth.Actor):
+        """Consulta a situação cadastral (Receita Federal, pela BrasilAPI) das partes com CNPJ válido. Só o CNPJ sai.
+        Situação irregular (baixada, inapta, suspensa ou nula) vira alerta na sala."""
+        reason = cnpjlib.blocked()
+        if reason:
+            raise HTTPException(503, reason)
+        with session() as s:
+            record = room(s, id, actor, write=True)
+            targets = sorted({cnpjlib.digits(p.get("cnpj")) for p in record.get("parties") or []
+                              if cases.valid_cnpj(cnpjlib.digits(p.get("cnpj")))})
+        if not targets:
+            raise HTTPException(409, "Nenhuma parte com CNPJ válido nesta sala.")
+        checks, failed = {}, []
+        for cnpj in targets[:cnpjlib.MAX_PER_REQUEST]:
+            try:
+                checks[cnpj] = cnpjlib.check_result(cnpjlib.fetch(cnpj), cnpj, today())
+            except cnpjlib.CnpjError as error:
+                failed.append(f"{cnpj}: {error}")
+        if not checks:
+            raise HTTPException(502, "; ".join(failed))
+        with session(True) as s:
+            governance.record(s, actor, {"purpose": "situação cadastral de parte (CNPJ)", "prompt_version": "brasilapi",
+                                         "sha256": governance.digest(sorted(checks)), "bytes": sum(len(c) for c in checks),
+                                         "documents": [id], "masked": 0,
+                                         "attempts": [{"provider": "brasilapi", "status": "ok", "latency_ms": 0}],
+                                         "provider": "brasilapi", "model": "BrasilAPI", "status": "ok", "latency_ms": 0})
+            current = s.get("processes", id)
+            cases.save(s, id, cnpj_checks={**(current.get("cnpj_checks") or {}), **checks})
+            cases.refresh(s, id, changed=False)
+            s.audit("Situação cadastral consultada", id, actor, f"{len(checks)} CNPJ(s) · {len(failed)} falha(s)")
+            result = process_detail(s, s.get("processes", id))
+        return {**result, "cnpj_failed": failed}
+
     @app.post("/api/processes/{id}/datajud", tags=["Processos"])
     def sync_datajud(id: str, actor: auth.Actor):
         """Consulta o DataJud pelo número CNJ e registra movimentos novos como alerta."""
@@ -1481,32 +1518,39 @@ def create_app(db=engine, corpus=None):
         return {"types": TYPES, "relationships": RELATIONS}
 
     @app.get("/api/graph", tags=["Conhecimento"])
-    def get_graph(root: str | None = None, depth: int = Query(1, ge=0, le=6), relation: str | None = None,
-                  current: bool = False, target: str | None = None, limit: int = Query(40, ge=1, le=200)):
+    def get_graph(actor: auth.Actor, root: str | None = None, depth: int = Query(1, ge=0, le=6),
+                  relation: str | None = None, current: bool = False, target: str | None = None,
+                  limit: int = Query(40, ge=1, le=200)):
+        """Vizinhança no grafo. Salas que o ator não vê (e suas peças e argumentos) não entram no resultado."""
         with session() as s:
-            return graph(s, root, depth, relation, current, target, corpus=corpus, limit=limit)
+            return graph(s, root, depth, relation, current, target, corpus=corpus, limit=limit,
+                         hide=cases.hidden_nodes(s, actor))
 
     @app.get("/api/graph/search", tags=["Conhecimento"])
-    def graph_search(q: str = Query(..., min_length=1), limit: int = Query(12, ge=1, le=50)):
+    def graph_search(actor: auth.Actor, q: str = Query(..., min_length=1), limit: int = Query(12, ge=1, le=50)):
         needle = normalize(q.strip())
         with session() as s:
-            local = [n for n in s.all("entities") if needle in normalize(n["id"] + " " + n["label"])][:limit]
+            hidden = cases.hidden_nodes(s, actor)
+            local = [n for n in s.all("entities")
+                     if n["id"] not in hidden and needle in normalize(n["id"] + " " + n["label"])][:limit]
         seen = {n["id"] for n in local}
         found = [n for n in corpus.search(q, limit) if n["id"] not in seen] if corpus.available else []
         return (local + found)[:limit]
 
     @app.get("/api/graph/entities/{id}", tags=["Conhecimento"])
-    def entity(id: str):
+    def entity(id: str, actor: auth.Actor):
         with session() as s:
+            if id in cases.hidden_nodes(s, actor):
+                raise HTTPException(404, f"Registro indisponível: {id}")
             item = s.get("entities", id) or corpus.get(id)
         if not item:
             raise HTTPException(404, f"Registro indisponível: {id}")
         return item
 
     @app.get("/api/graph/entities/{id}/neighbors", tags=["Conhecimento"])
-    def neighbors(id: str, depth: int = Query(1, ge=1, le=6), relation: str | None = None, current: bool = False,
-                  limit: int = Query(40, ge=1, le=200)):
-        return get_graph(id, depth, relation, current, None, limit)
+    def neighbors(id: str, actor: auth.Actor, depth: int = Query(1, ge=1, le=6), relation: str | None = None,
+                  current: bool = False, limit: int = Query(40, ge=1, le=200)):
+        return get_graph(actor, id, depth, relation, current, None, limit)
 
     @app.get("/api/corpus", tags=["Acervo normativo"])
     def corpus_stats():
@@ -1780,7 +1824,8 @@ def create_app(db=engine, corpus=None):
         with session() as s:
             contract = context_contract(s, data)
             documents = generation_documents(s, task, contract)
-            network = graph(s, contract, 3)
+            # As consultas à IA também não usam salas que o ator não vê: elas são fontes e entram no contexto.
+            network = graph(s, contract, 3, hide=cases.hidden_nodes(s, actor))
             documents += legal_sources(s, task, contract, network) + process_sources(s, task, contract, network,
                                                                                     actor=actor)
             names = process_names(s)

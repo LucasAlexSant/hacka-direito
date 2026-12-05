@@ -44,8 +44,9 @@ def test_unknown_job_is_404_for_status_and_stream(app_client):
 
 def test_invalid_pdf_is_refused_with_a_reason(app_client):
     # PDF entra pela anexação de peças do processo; o documento de contrato aceita só TXT, Markdown e JSON.
+    # Sem o cabeçalho %PDF- a recusa sai antes de gastar o processo filho de leitura.
     response = app_client.post("/api/processes", files={"file": ("peca.pdf", b"isto nao e um pdf", "application/pdf")})
-    assert response.status_code == 422 and "Não foi possível ler o PDF" in response.json()["detail"]
+    assert response.status_code == 422 and "não é um PDF válido" in response.json()["detail"]
 
 
 def test_pdf_reading_has_a_time_limit_outside_the_api_process(app_client, monkeypatch, tmp_path):

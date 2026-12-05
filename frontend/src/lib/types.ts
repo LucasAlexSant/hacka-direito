@@ -30,6 +30,8 @@ export type Situation = {phase: string | null; phase_hint: {phase: string; reaso
 export type Readiness = {done: number; total: number; items: {key: string; label: string; done: boolean}[]}
 /** Pendência da sala (`processes.pendencias`, sem IA): `tab` é a aba da sala que a resolve; `ids` lista os registros envolvidos. */
 export type Pendencia = {code: string; label: string; count: number; tab: string; ids: string[]}
+/** Foco da fase (`processes.focus`): abas na ordem de importância, pendências que saem do Painel e a orientação. */
+export type Focus = {phase: string | null; headline: string; tabs: string[]; hide: string[]}
 export type CaseDocument = {id: string; title: string; piece: string; side: Side | null; filed: string | null
   format: string; pages: number | null; chars: number; alerts: number; synthetic?: boolean; reviewed: boolean
   summary?: {answer: string; date: string} | null}

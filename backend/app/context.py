@@ -48,14 +48,17 @@ def search_sections(s, query, document_ids, k=10):
     return sorted(scored, key=lambda item: (-item[3], item[0], item[1]))[:k]
 
 
-def graph(s, root=None, depth=1, relation=None, current=False, target=None, corpus=None, limit=40, budget=600):
+def graph(s, root=None, depth=1, relation=None, current=False, target=None, corpus=None, limit=40, budget=600, hide=()):
     """Vizinhança de `root` por busca em largura.
 
     Com `corpus`, os nós do acervo normativo (`lex:…`) também são expandidos pelas arestas do
-    DuckDB: até `limit` vizinhos por norma e até `budget` normas novas por consulta.
+    DuckDB: até `limit` vizinhos por norma e até `budget` normas novas por consulta. `hide` são ids que o ator não
+    pode ver (salas fora da equipe): somem com as arestas que tocam neles, inclusive quando são a raiz.
     """
-    nodes = {n["id"]: n for n in s.all("entities")}
-    edges = [e for e in s.all("relationships") if not relation or e["type"] == relation]
+    hide = set(hide)
+    nodes = {n["id"]: n for n in s.all("entities") if n["id"] not in hide}
+    edges = [e for e in s.all("relationships") if (not relation or e["type"] == relation)
+             and e["source"] not in hide and e["target"] not in hide]
     if current:
         def applicable(edge):
             doc = s.get("documents", edge["document"])

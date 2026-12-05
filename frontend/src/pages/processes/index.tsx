@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { motion } from 'motion/react'
-import { BadgeCheck, FileSearch, Network, Plus, Search, Sparkles, TriangleAlert, UploadCloud, type LucideIcon } from 'lucide-react'
+import { BadgeCheck, FileSearch, Network, Plus, Sparkles, TriangleAlert, UploadCloud, type LucideIcon } from 'lucide-react'
 import { api, currentProfile, useData, useDataState, waitForJob } from '../../lib/api'
 import { cn, type Row } from '../../lib/utils'
 import type { Analysis, CaseDocument, DocLink, Run, Task } from '../../lib/types'
-import { Badge, Button, Disclosure, Hint, Notice, PageHeader, Skeleton, Tabs, fieldClass } from '../../components/ui'
+import { Button, Disclosure, Notice, PageHeader, Skeleton, Tabs } from '../../components/ui'
 import { CaseFiles } from './CaseFiles'
 import { NewRoomWizard, emptyWizard, type WizardDraft } from './NewRoomWizard'
 import { TasksPanel } from './tasks'
@@ -13,6 +13,7 @@ import { ArgumentsPanel } from './arguments'
 import { AndamentoPanel } from './andamento'
 import { aiReady, extractable, extractTheses, type Progress } from './extraction'
 import { RoomHeader } from './RoomHeader'
+import { RoomList } from './RoomList'
 import { SituationStrip } from './SituationStrip'
 import { AnalysisPanel, LawPanel, RelationsPanel, hasProblem } from './panels'
 import { OverviewPanel } from './overview'
@@ -26,15 +27,12 @@ const capabilities: [LucideIcon, string, string][] = [
   [Network, 'Vínculo com contratos', 'Fornecedores e contratos do grafo ligados ao processo.'],
   [Sparkles, 'Análise com IA', 'Resumo, pontos críticos, polos e próximos passos.'],
 ]
-const matchesQuery = (r: Row, q: string) => [r.number, r.title, r.classe, r.court, ...(r.parties || []).map((p: Row) => p.name)]
-  .filter(Boolean).join(' ').toLowerCase().includes(q.trim().toLowerCase())
 
 /** Salas de processo: uma sala reúne as peças de um número CNJ. Lista à esquerda, detalhe e autos à direita. */
 export function Processes({revision, busy, run, docLink, selected, select, openContract, remove, roles, refresh, today}: {revision: number;
   busy: boolean; run: Run; docLink: DocLink; selected: string; select: (id: string) => void; openContract: (id: string) => void;
   remove: (id: string) => void; roles: Record<string, string[]>; refresh: () => void; today: string}) {
   const {data: rows, ready, current} = useDataState<Row[]>('/processes', [], revision)
-  const [query, setQuery] = useState('')
   const [creating, setCreating] = useState(false)
   // Rascunho do assistente: só em memória, nesta página. Nunca vai para localStorage (há CPF e estratégia do cliente).
   const [draft, setDraft] = useState<WizardDraft>(() => emptyWizard(currentProfile()))
@@ -45,7 +43,6 @@ export function Processes({revision, busy, run, docLink, selected, select, openC
   const id = rows.some(r => r.id === selected) ? selected : rows[0]?.id || ''
   // Só busca o detalhe com a lista da revisão atual: após uma remoção, a lista antiga ainda cita o processo apagado.
   const item = useData<Row>(current && id ? '/processes/' + encodeURIComponent(id) : '', empty, revision)
-  const visible = rows.filter(r => !query.trim() || matchesQuery(r, query))
 
   async function upload(file: File) {
     const data = new FormData()
@@ -131,8 +128,7 @@ export function Processes({revision, busy, run, docLink, selected, select, openC
     {!ready ? <ProcessesSkeleton/>
       : !rows.length ? <Onboarding busy={busy} onCreate={() => setCreating(true)} onFile={upload} sample={sample}/>
       : <div className="grid items-start gap-6 xl:grid-cols-[300px_minmax(0,1fr)]">
-        <ProcessList rows={visible} total={rows.length} id={id} query={query} setQuery={setQuery} select={choose}
-          busy={busy} sample={sample}/>
+        <RoomList rows={rows} id={id} select={choose} busy={busy} sample={sample}/>
         {item.id === id ? <ProcessDetail key={id} item={item} revision={revision} busy={busy} roles={roles} run={run}
           docLink={docLink} select={choose} openContract={openContract} remove={remove} extract={extract}
           summarize={summarize} afterAttach={afterAttach} progress={progress} extractedAt={extractedAt} refresh={refresh}
@@ -172,52 +168,6 @@ function Onboarding({busy, onCreate, onFile, sample}: {busy: boolean; onCreate: 
       </li>)}
     </ul>
   </div>
-}
-
-function ProcessList({rows, total, id, query, setQuery, select, busy, sample}: {rows: Row[]; total: number;
-  id: string; query: string; setQuery: (q: string) => void; select: (id: string) => void; busy: boolean; sample: () => void}) {
-  const groups: [string, Row[]][] = [['Com número CNJ', rows.filter(r => r.number)], ['Sem número CNJ', rows.filter(r => !r.number)]]
-  return <aside className="space-y-3 xl:sticky xl:top-24">
-    <div className="flex items-center justify-between px-1">
-      <h2 className="text-sm font-semibold text-ink">Salas</h2>
-      <span className="text-xs text-mute tabular-nums">{total}</span>
-    </div>
-    {total > 3 && <label className="relative block">
-      <Search size={15} aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint"/>
-      <span className="sr-only">Buscar processo</span>
-      <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Número, classe ou parte" className={cn(fieldClass, 'pl-9')}/>
-    </label>}
-    {groups.map(([label, group]) => group.length > 0 && <div key={label} className="space-y-1.5">
-      <p className="px-1 text-[11px] font-semibold tracking-[.16em] text-mute uppercase">{label}</p>
-      <ul className="space-y-1.5">
-      {group.map(r => {
-        const active = r.id === id
-        const high = r.alerts?.alta > 0
-        const mid = !high && r.alerts?.['média'] > 0
-        return <li key={r.id}>
-          <button type="button" aria-pressed={active} onClick={() => select(r.id)}
-            className={cn('group relative w-full rounded-xl px-4 py-3.5 text-left transition-all duration-200',
-              active ? 'bg-paper shadow-card ring-1 ring-line' : 'hover:bg-paper/70')}>
-            {active && <motion.span layoutId="process-active" aria-hidden="true" className="absolute inset-y-3 left-0 w-[3px] rounded-full bg-brand"
-              transition={{type: 'spring', stiffness: 500, damping: 40}}/>}
-            <span className="flex items-start justify-between gap-2">
-              <span className={cn('min-w-0 font-mono text-[13px] leading-snug break-words', active ? 'text-ink' : 'text-ink-2')}>{r.number || r.title}</span>
-              {high && <Badge tone="red">{r.alerts.alta}</Badge>}
-              {mid && <Badge tone="amber">{r.alerts['média']}</Badge>}
-            </span>
-            <span className="mt-1 block truncate text-xs text-mute">{[r.classe, r.court].filter(Boolean).join(' · ')}</span>
-            <span className="mt-1 block text-xs text-mute">{r.documents} {r.documents === 1 ? 'peça' : 'peças'}</span>
-            <span className="mt-2 line-clamp-2 block text-sm text-ink-2">{(r.parties || []).map((p: Row) => p.name).join(' × ')}</span>
-          </button>
-        </li>
-      })}
-    </ul>
-    </div>)}
-    {!rows.length && <Hint className="px-1">Nenhuma sala encontrada.</Hint>}
-    <div className="px-1 pt-1">
-      <Button size="sm" variant="link" disabled={busy} onClick={sample}>Carregar exemplo</Button>
-    </div>
-  </aside>
 }
 
 function ProcessesSkeleton() {

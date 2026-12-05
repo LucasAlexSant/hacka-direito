@@ -950,6 +950,17 @@ def create_app(db=engine, corpus=None):
                             "new_documents": [entry["id"] for entry in now if entry["id"] not in known]})
             return out
 
+    @app.post("/api/processes/{id}/analyses/{aid}/tasks", tags=["Processos"])
+    def analysis_tasks(id: str, aid: str, actor: auth.Actor):
+        """Próximos passos viram propostas de tarefa: cada item numerado da análise de modo `providencias` vira uma
+        tarefa `proposta`, com origem `analise`. Devolve só as propostas criadas nesta chamada; repetir não duplica."""
+        with session(True) as s:
+            record = room(s, id, actor, write=True)
+            row = s.get("case_analyses", aid)
+            if not row or row["process"] != id:
+                raise HTTPException(404, "Análise não encontrada nesta sala.")
+            return tasklib.from_analysis(s, record, {"id": aid, **row}, actor)
+
     @app.post("/api/processes/{id}/hearing/prep", tags=["Processos"])
     def hearing_prep(id: str, data: HearingPrepIn, actor: auth.Actor):
         """Dossiê da audiência e pontos fracos das teses escolhidas (simulador, fase 1). Só lê a sala: sem IA, sem

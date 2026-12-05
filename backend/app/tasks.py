@@ -1,7 +1,8 @@
-"""Tarefas e prazos da sala (fase 4). Com início e quantidade, o vencimento sai da regra do CPC em `prazos`. Há três
-origens de propostas: movimentos do DataJud (intimação, publicação e citação), prazos das decisões (peças de juízo) e
-o quadro de argumentos, que cria tarefa à mão. Tarefa aberta que vence em até cinco dias úteis gera aviso no
-webhook, sem nome de parte."""
+"""Tarefas e prazos da sala (fase 4). Com início e quantidade, o vencimento sai da regra do CPC em `prazos`. Há quatro
+origens de propostas: movimentos do DataJud (intimação, publicação e citação), prazos das decisões (peças de juízo),
+o quadro de argumentos, que cria tarefa à mão, e os itens de Próximos passos de uma análise. Tarefa aberta que vence
+em até cinco dias úteis gera aviso no webhook, sem nome de parte."""
+import re
 from datetime import date
 from uuid import uuid4
 
@@ -11,11 +12,15 @@ from .store import normalize, today
 UNITS = ("dias úteis", "dias corridos")
 KINDS = ("prazo", "tarefa")
 STATUSES = ("proposta", "aberta", "concluída", "cancelada")
-ORIGIN_TYPES = ("movimento", "argumento", "decisão", "manual")
+ORIGIN_TYPES = ("movimento", "argumento", "decisão", "manual", "analise")
 MOVEMENT_WORDS = ("intima", "publica", "citacao")
 DECISION_UNITS = {"dias úteis": "dias úteis", "dias": "dias úteis", "dias corridos": "dias corridos"}
 SOON_BUSINESS_DAYS = 5
 MAX_AMOUNT = 3650
+ANALYSIS_TITLE_LIMIT = 160
+NUMBERED_ITEM = re.compile(r"^\s*\d{1,2}[.)]\s+(.*)$")
+MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+MARKDOWN_MARK = re.compile(r"\*+|`|(?<!\w)_+|_+(?!\w)")
 
 
 class TaskError(Exception):
@@ -212,6 +217,42 @@ def from_movements(s, record, fresh):
                    origin={"type": "movimento", "ref": ref}, status="proposta")
         except TaskError:
             continue  # data de movimento fora do formato ISO: a proposta fica para revisão manual
+
+
+def analysis_items(answer):
+    """Itens da lista numerada da resposta: linhas que começam com `1.` ou `1)`. Devolve o texto de cada item, sem
+    marcação markdown, com até 160 caracteres, na ordem da resposta."""
+    items = []
+    for line in (answer or "").splitlines():
+        match = NUMBERED_ITEM.match(line)
+        if not match:
+            continue
+        text = MARKDOWN_MARK.sub("", MARKDOWN_LINK.sub(r"\1", match.group(1)))
+        text = " ".join(text.split())[:ANALYSIS_TITLE_LIMIT].strip()
+        if text:
+            items.append(text)
+    return items
+
+
+def from_analysis(s, record, analysis, actor):
+    """Uma proposta de tarefa por item numerado da análise de Próximos passos (modo `providencias`). A origem é
+    `analise`, com a referência `<análise>:<n>`. Repetir a chamada não duplica: itens já propostos ficam de fora.
+    Devolve só as propostas criadas nesta chamada. Não abre tarefa e não usa IA."""
+    if analysis.get("mode") != "providencias":
+        raise TaskError(409, "Só a análise de Próximos passos vira propostas de tarefa.")
+    items = analysis_items((analysis.get("result") or {}).get("answer"))
+    if not items:
+        raise TaskError(409, "A análise não tem lista numerada de próximos passos.")
+    known = {(t.get("origin") or {}).get("ref") for t in s.all("case_tasks") if t.get("process") == record["id"]
+             and (t.get("origin") or {}).get("type") == "analise"}
+    created = []
+    for number, text in enumerate(items, start=1):
+        ref = f"{analysis['id']}:{number}"
+        if ref in known:
+            continue
+        created.append(create(s, record, actor, title=text, kind="tarefa", origin={"type": "analise", "ref": ref},
+                              status="proposta"))
+    return created
 
 
 def rollup(tasks, reference):

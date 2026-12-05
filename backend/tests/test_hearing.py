@@ -200,8 +200,9 @@ def test_codigos_seguem_a_ordem_da_tabela_e_resposta_do_cliente_os_evita():
         "sem_prova", "impugnada", "rejeitada"]
 
 
-def test_modulo_nao_importa_modelo_nem_rede():
-    assert not {"llm", "generation", "httpx"} & set(vars(hearing))
+def test_modulo_so_chega_ao_modelo_por_generation():
+    """Fase 2 (simulate) usa generation.chat, previsto na spec; llm e httpx continuam fora do módulo."""
+    assert not {"llm", "httpx"} & set(vars(hearing))
 
 
 def prep(client, pid, ids):

@@ -9,6 +9,9 @@ provedor direto. Não grava: quem chama guarda o resultado.
 
 Fase 4, modo treino: `train` confere a resposta escrita do advogado a uma pergunta da simulação e devolve as lacunas
 (uma chamada por resposta). A resposta não é gravada.
+
+Fase 4, tese em rascunho: `dossier(..., rascunho=)` acrescenta um texto livre como `RASCUNHO`, sem cadastro. Ele segue
+para `simulate` como as outras teses, mas não entra no quadro, em `arguments` nem no grafo.
 """
 import hashlib
 import json
@@ -18,6 +21,10 @@ from .processes import JUDGE_PIECES, UploadError, case_law, mask_names, meta, or
 from .store import normalize
 
 MAX_CHOSEN = 5
+DRAFT_ID = "RASCUNHO"
+DRAFT_MAX = 400
+DRAFT_DETAIL = "Tese não cadastrada: sem citações, provas nem rebates registrados."
+NO_DRAFT = "O rascunho da tese deve ter de 1 a 400 caracteres."
 TYPICAL = ("petição inicial", "contestação", "réplica")
 GROUPS = (*TYPICAL, *JUDGE_PIECES)
 PROBLEM_STATES = tuple(consistency.ARTICLE_STATES.values())
@@ -31,6 +38,7 @@ LABELS = {
     "rejeitada": "Rejeitada em decisão",
     "prejudicada": "Prejudicada em decisão",
     "sem_rebate": "Ataque da parte contrária sem resposta",
+    "rascunho": "Tese em rascunho, sem cadastro",
 }
 FIELDS = ("id", "side", "kind", "text", "premises", "citations", "law", "evidence", "rebuts", "ruled", "status")
 
@@ -84,12 +92,31 @@ def shape(arg):
     return {key: arg.get(key) for key in FIELDS}
 
 
-def chosen_or_422(s, record, thesis_ids, side):
-    """De 1 a 5 teses confirmadas do polo do cliente. Lista vazia, tese inexistente, não confirmada ou de outro polo: 422."""
+def draft_text(value):
+    """Texto da tese em rascunho sem espaços nas pontas, ou None se não há rascunho. Vazio ou com mais de 400
+    caracteres (depois de tirar os espaços): 422."""
+    if value is None:
+        return None
+    text = value.strip()
+    if not 0 < len(text) <= DRAFT_MAX:
+        raise UploadError(422, NO_DRAFT)
+    return text
+
+
+def draft_thesis(side, text):
+    """Tese em rascunho (fase 4): texto livre, sem cadastro. Não está no quadro, então não tem citações, provas, rebates
+    nem decisão, e não entra no grafo nem em `arguments`."""
+    return {"id": DRAFT_ID, "side": side, "kind": None, "text": text, "premises": [], "citations": [], "law": [],
+            "evidence": [], "rebuts": [], "ruled": None, "status": "rascunho"}
+
+
+def chosen_or_422(s, record, thesis_ids, side, draft=False):
+    """De 1 a 5 teses confirmadas do polo do cliente, mais o rascunho se houver (ele conta no limite). Sem tese do
+    quadro, só o rascunho é válido. Lista vazia sem rascunho, tese inexistente, não confirmada ou de outro polo: 422."""
     ids = list(dict.fromkeys(thesis_ids))
-    if not ids:
+    if not ids and not draft:
         raise UploadError(422, "Escolha ao menos uma tese para simular.")
-    if len(ids) > MAX_CHOSEN:
+    if len(ids) + (1 if draft else 0) > MAX_CHOSEN:
         raise UploadError(422, f"Escolha no máximo {MAX_CHOSEN} teses para simular.")
     by_id = {a["id"]: a for a in argslib.theses_of(s, record)}
     for arg_id in ids:
@@ -103,15 +130,18 @@ def chosen_or_422(s, record, thesis_ids, side):
     return ids
 
 
-def dossier(s, record, thesis_ids):
-    """Dossiê da audiência (3.1), sem IA e sem gravar. Recusas: 409 sem peças ou sem lado do cliente; 422 na escolha."""
+def dossier(s, record, thesis_ids, rascunho=None):
+    """Dossiê da audiência (3.1), sem IA e sem gravar. Recusas: 409 sem peças ou sem lado do cliente; 422 na escolha
+    e no rascunho. `rascunho` (texto livre, fase 4) entra no fim de `theses` como `RASCUNHO`, com o ponto fraco
+    `rascunho`."""
     if not record.get("documents"):
         raise UploadError(409, NO_PIECES)
     side = client_side(record)
     if side is None:
         raise UploadError(409, NO_CLIENT)
     adversary = argslib.SIDE_OPPOSITE[side]
-    ids = chosen_or_422(s, record, thesis_ids, side)
+    text = draft_text(rascunho)
+    ids = chosen_or_422(s, record, thesis_ids, side, draft=text is not None)
     annotated = argslib.view(s, record)
     by_id = {a["id"]: a for a in annotated}
     chosen = [by_id[arg_id] for arg_id in ids]
@@ -123,15 +153,23 @@ def dossier(s, record, thesis_ids):
                 and (a["id"] in unanswered or chosen_ids & set(a.get("rebuts", []))
                      or any(a["id"] in c.get("rebuts", []) for c in chosen))]
     pieces = pieces_of(s, record)
+    theses = [shape(a) for a in chosen]
+    weak = {arg["id"]: weaknesses(arg, opposing, ours) for arg in chosen}
+    if text is not None:
+        draft = draft_thesis(side, text)
+        theses.append(draft)
+        weak[DRAFT_ID] = weaknesses(draft, opposing, ours)
     return {"client": side, "adversary": adversary, "pieces": pieces, "missing": missing_of(pieces),
-            "controversies": controversies_of(s, record), "theses": [shape(a) for a in chosen],
-            "opposing": [shape(a) for a in opposing],
-            "weaknesses": {arg["id"]: weaknesses(arg, opposing, ours) for arg in chosen}}
+            "controversies": controversies_of(s, record), "theses": theses,
+            "opposing": [shape(a) for a in opposing], "weaknesses": weak}
 
 
 def weaknesses(arg, opposing, client_theses=None):
     """Pontos fracos de uma tese, na ordem da tabela 3.2. `opposing` são as teses da parte contrária. `client_theses`
-    são as teses do cliente que podem rebater de volta; sem elas, só a própria tese conta."""
+    são as teses do cliente que podem rebater de volta; sem elas, só a própria tese conta. A tese em rascunho tem só
+    o código `rascunho`."""
+    if arg.get("id") == DRAFT_ID:
+        return [item("rascunho", DRAFT_DETAIL)]
     rebutters = [o for o in opposing if arg["id"] in o.get("rebuts", [])]
     rebutter_ids = {o["id"] for o in rebutters}
     mine = client_theses if client_theses is not None else [arg]
@@ -180,7 +218,7 @@ def outdated(s, record, row):
     if snapshot(ordered(s, record)) != row["snapshot"]:
         return True
     try:
-        current = dossier(s, record, row["theses"])
+        current = dossier(s, record, row["theses"], row.get("rascunho"))
     except UploadError:
         return True
     return arguments_hash(current) != row["arguments_hash"]

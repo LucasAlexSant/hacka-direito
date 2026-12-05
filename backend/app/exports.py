@@ -110,7 +110,10 @@ def hearing_script(room, simulation, titles):
     document.add_paragraph(f"Cliente: {dossier['client']}. Parte contrária: {dossier['adversary']}.")
     document.add_heading("Teses escolhidas", level=2)
     for thesis in theses:
-        document.add_paragraph(f"{thesis['text']} ({thesis['kind']}, {thesis['side']})", style="List Bullet")
+        if thesis.get("status") == "rascunho":
+            document.add_paragraph(f"Tese em rascunho: {thesis['text']}", style="List Bullet")
+        else:
+            document.add_paragraph(f"{thesis['text']} ({thesis['kind']}, {thesis['side']})", style="List Bullet")
 
     document.add_heading("Roteiro", level=2)
     for item in _items(document, result["roteiro"]):

@@ -968,7 +968,7 @@ def create_app(db=engine, corpus=None):
         gravação e sem envio a provedor."""
         with session() as s:
             record = pieces_or_409(room(s, id, actor))
-            return hearing.dossier(s, record, data.theses)
+            return hearing.dossier(s, record, data.theses, data.rascunho)
 
     @app.post("/api/processes/{id}/hearing/simulations", tags=["Processos"], status_code=202)
     def create_simulation(id: str, data: HearingPrepIn, actor: auth.Actor):
@@ -976,10 +976,12 @@ def create_app(db=engine, corpus=None):
         sem provedor aprovado, 503 antes de qualquer envio. Grava em `hearing_simulations` e na governança."""
         with session() as s:
             record = pieces_or_409(room(s, id, actor))
-            dossier = hearing.dossier(s, record, data.theses)
+            rascunho = hearing.draft_text(data.rascunho)
+            dossier = hearing.dossier(s, record, data.theses, rascunho)
             ai_ready(record)
             snap = cases.snapshot(cases.ordered(s, record))
-            theses = sorted(t["id"] for t in dossier["theses"])
+            # `theses` guarda só os IDs do quadro; o rascunho vai como texto, e o texto entra em `arguments_hash`.
+            theses = sorted(t["id"] for t in dossier["theses"] if t["id"] != hearing.DRAFT_ID)
             arguments = hearing.arguments_hash(dossier)
             key = jobslib.cache_key("simulacao", id, ",".join(theses), json.dumps(snap, sort_keys=True), arguments,
                                     hearing.PROMPT_VERSION)
@@ -993,8 +995,9 @@ def create_app(db=engine, corpus=None):
                     result = hearing.simulate(s, record, dossier, log=log, only=only)
                 report("gravando a simulação")
                 used = [t for t in log if t.get("provider")]
-                entry = {"id": "SIM-" + uuid4().hex[:12], "process": id, "theses": theses, "client": dossier["client"],
-                         "snapshot": snap, "arguments_hash": arguments, "dossier": dossier, "result": result,
+                entry = {"id": "SIM-" + uuid4().hex[:12], "process": id, "theses": theses, "rascunho": rascunho,
+                         "client": dossier["client"], "snapshot": snap, "arguments_hash": arguments,
+                         "dossier": dossier, "result": result,
                          "provider": used[-1]["provider"] if used else None,
                          "model": used[-1].get("model") if used else None, "prompt_version": hearing.PROMPT_VERSION,
                          "actor": actor, "date": today(), "created": time.time()}
@@ -1988,6 +1991,8 @@ class AnalysisIn(BaseModel):
 
 class HearingPrepIn(BaseModel):
     theses: list[str] = Field(default_factory=list, max_length=50)
+    # Tese em rascunho (fase 4): de 1 a 400 caracteres depois de tirar os espaços; a checagem é em `hearing.draft_text`.
+    rascunho: str | None = None
 
 
 class HearingTrainIn(BaseModel):

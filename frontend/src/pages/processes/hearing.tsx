@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
-import { api } from '../../lib/api'
+import { useEffect, useState, type ReactNode } from 'react'
+import { ApiError, api, waitForJob } from '../../lib/api'
 import { cn } from '../../lib/utils'
-import type { Argument, HearingDossier, HearingThesis, Side, Tone } from '../../lib/types'
+import type { Argument, DocLink, HearingDossier, HearingLoose, HearingSimulation, HearingStep, HearingThesis, Side, Tone } from '../../lib/types'
 import { Badge, Button, Hint, Notice, SectionTitle, Skeleton } from '../../components/ui'
 
 /** Teses do cliente por simulação (`docs/specs/simulador-audiencia.md`, seção 3.1). */
@@ -9,13 +9,18 @@ export const MAX_THESES = 5
 const strongWeakness = ['norma_problema', 'impugnada', 'rejeitada', 'sem_rebate']
 const weaknessTone = (code: string): Tone => strongWeakness.includes(code) ? 'red' : 'amber'
 
-/** Simulador de audiência, fase 1 (spec seção 6, itens 1 e 2): escolha de até 5 teses do cliente e preparação sem IA.
- * A preparação traz as peças que faltam, os pontos fracos de cada tese e as teses da parte contrária ligadas a ela. */
-export function HearingPanel({processId, client, theses, edit}: {processId: string; client: Side | null; theses: Argument[];
-  edit: (section?: string) => void}) {
+/** Simulador de audiência, fases 1 e 2 (spec seção 6, itens 1 a 4): escolha de até 5 teses do cliente, preparação sem IA,
+ * simulação com os três agentes (como tarefa) e resultado em quatro blocos. */
+export function HearingPanel({processId, client, theses, edit, docLink}: {processId: string; client: Side | null; theses: Argument[];
+  edit: (section?: string) => void; docLink: DocLink}) {
   const [picked, setPicked] = useState<string[]>([])
   const [dossier, setDossier] = useState<HearingDossier | null>(null)
   const [error, setError] = useState('')
+  const [simulation, setSimulation] = useState<HearingSimulation | null>(null)
+  const [stage, setStage] = useState<string | null>(null)
+  const [simError, setSimError] = useState('')
+  // 503 do servidor: sem provedor de IA aprovado e configurado. O botão fica desativado até recarregar a tela.
+  const [blocked, setBlocked] = useState(false)
   // Só vale o que ainda está no quadro: tese apagada ou desconfirmada sai da simulação.
   const ids = picked.filter(id => theses.some(t => t.id === id))
   const key = ids.join(',')
@@ -24,11 +29,30 @@ export function HearingPanel({processId, client, theses, edit}: {processId: stri
     let alive = true
     setError('')
     setDossier(null)
+    setSimulation(null)
+    setSimError('')
     if (key) api('/processes/' + encodeURIComponent(processId) + '/hearing/prep', {theses: key.split(',')})
       .then((data: HearingDossier) => {if (alive) setDossier(data)})
       .catch((e: Error) => {if (alive) setError(e.message)})
     return () => {alive = false}
   }, [processId, key])
+
+  // A simulação é uma tarefa: o job informa a etapa; ao concluir, a simulação é lida pelo GET por id.
+  async function simulate() {
+    setSimError(''); setSimulation(null); setStage('na fila')
+    try {
+      const base = '/processes/' + encodeURIComponent(processId) + '/hearing/simulations'
+      const job = await api(base, {theses: ids})
+      const done = await waitForJob(job.id, setStage)
+      if (!done.result?.id) throw new Error('A simulação não devolveu identificador.')
+      setSimulation(await api(base + '/' + encodeURIComponent(done.result.id)))
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 503) setBlocked(true)
+      setSimError((e as Error).message)
+    } finally {
+      setStage(null)
+    }
+  }
 
   if (!client) return <Notice tone="warn" action={<Button size="sm" variant="primary" onClick={() => edit()}>Completar ficha</Button>}>
     Defina o lado do cliente para simular a audiência.
@@ -67,6 +91,15 @@ export function HearingPanel({processId, client, theses, edit}: {processId: stri
           <Skeleton className="h-16 rounded-xl"/><Skeleton className="h-32 rounded-xl"/></div>
         : <Preparation dossier={dossier}/>}
     </section>
+
+    <section aria-label="Simulação da audiência" className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button variant="primary" disabled={!ids.length || !!stage || blocked} onClick={simulate}>Simular audiência</Button>
+        {stage && <span role="status" className="text-sm text-mute">Etapa: {stage}</span>}
+      </div>
+      {simError && <Notice tone="danger" role="alert">{simError}</Notice>}
+      {simulation && <SimulationResult simulation={simulation} docLink={docLink}/>}
+    </section>
   </div>
 }
 
@@ -101,4 +134,111 @@ function ThesisCheck({thesis, dossier}: {thesis: HearingThesis; dossier: Hearing
       {answers.map(o => <li key={o.id}><strong className="font-semibold">Esta tese rebate:</strong> {o.text}</li>)}
     </ul>}
   </article>
+}
+
+/** Resultado da simulação em quatro blocos com título (spec seção 6, item 4). Fonte de peça da sala vira link pelo
+ * `docLink`. Fonte do acervo (`LEX-n`) não é peça da sala e fica como identificador. Item sem fonte vai por último. */
+function SimulationResult({simulation, docLink}: {simulation: HearingSimulation; docLink: DocLink}) {
+  const {dossier, result} = simulation
+  if (result.status === 'unavailable') return <Notice tone="warn" title="Simulação sem resposta">
+    Nenhuma etapa da simulação obteve resposta do modelo. Tente de novo.
+  </Notice>
+  const pieces = new Map(dossier.pieces.map(piece => [piece.id, piece.title]))
+  const entries = Object.entries(result.por_tese)
+  const thesisLabel = (id: string) => <p className="text-xs font-medium text-mute">
+    {id} · {dossier.theses.find(thesis => thesis.id === id)?.text ?? ''}</p>
+  const sources = (ids: string[]) => ids.length === 0 ? null : <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+    {[...new Set(ids)].map(id => <li key={id}>{pieces.has(id)
+      ? docLink(id, pieces.get(id))
+      : <span className="font-mono text-mute">{id}</span>}</li>)}</ul>
+  const loose = (passos: string[]) => [...result.sem_fonte, ...entries.flatMap(([, entry]) => entry.sem_fonte)]
+    .filter(item => passos.includes(item.passo))
+
+  return <div className="space-y-4">
+    <Block title="Roteiro">
+      <Items value={result.roteiro} empty="Nenhum tema no roteiro." render={step => <>
+        <p className="font-medium text-ink">{step.tema}</p>
+        {step.pontos.length > 0 && <ul className="list-disc space-y-0.5 pl-5 text-xs text-ink-2">
+          {step.pontos.map((point, i) => <li key={i}>{point}</li>)}</ul>}
+        {step.teses.length > 0 && <p className="text-xs text-mute">Teses: {step.teses.join(', ')}</p>}
+        {sources(step.fontes)}
+      </>}/>
+      <Loose items={loose(['roteiro'])}/>
+    </Block>
+
+    <Block title="Perguntas do juiz">
+      {entries.map(([id, entry]) => <div key={id} className="space-y-2">
+        {thesisLabel(id)}
+        <Items value={entry.perguntas} empty="Nenhuma pergunta para esta tese." render={question => <>
+          <p><strong className="font-semibold">Para {question.para}:</strong> {question.texto}</p>
+          <p className="text-xs text-ink-2">Motivo: {question.motivo}</p>
+          {sources(question.fontes)}
+        </>}/>
+      </div>)}
+      <Loose items={loose(['perguntas'])}/>
+    </Block>
+
+    <Block title="Pontos fracos e lacunas">
+      {entries.map(([id, entry]) => <div key={id} className="space-y-2">
+        {thesisLabel(id)}
+        <p className="text-xs font-medium text-ink-2">Pontos fracos</p>
+        <Items value={entry.pontos_fracos} empty="Nenhum ponto fraco apontado." render={point => <>
+          <p>{point.texto}</p>
+          {sources(point.fontes)}
+        </>}/>
+        <p className="text-xs font-medium text-ink-2">Lacunas</p>
+        <Items value={entry.lacunas} empty="Nenhuma lacuna apontada." render={gap => <p>{gap.texto}</p>}/>
+      </div>)}
+      <p className="text-xs font-medium text-ink-2">Temas sem prova</p>
+      <Items value={result.temas_sem_prova} empty="Nenhum tema sem prova nas fontes." render={topic => <>
+        <p>{topic.texto}</p>
+        {sources(topic.fontes)}
+      </>}/>
+      <Loose items={loose(['pontos_fracos', 'temas_sem_prova'])}/>
+    </Block>
+
+    <Block title="Contra-argumentos">
+      {entries.map(([id, entry]) => {
+        const answers = Array.isArray(entry.respostas) ? entry.respostas : null
+        return <div key={id} className="space-y-2">
+          {thesisLabel(id)}
+          <Items value={entry.contra_argumentos} empty="Nenhum contra-argumento para esta tese." render={attack => {
+            const answer = answers?.find(item => item.contra === attack.texto)
+            return <>
+              <p>{attack.texto}</p>
+              <p className="text-xs text-ink-2"><strong className="font-semibold">Resposta do cliente:</strong>{' '}
+                {answer ? answer.texto : answers ? 'Sem resposta correspondente.' : 'Etapa indisponível'}</p>
+              {sources([...attack.fontes, ...(answer?.fontes ?? [])])}
+            </>
+          }}/>
+        </div>
+      })}
+      <Loose items={loose(['contra_argumentos', 'respostas'])}/>
+    </Block>
+  </div>
+}
+
+/** Bloco de resultado com título. */
+function Block({title, children}: {title: string; children: ReactNode}) {
+  return <section aria-label={title} className="space-y-3 rounded-xl bg-paper p-4 shadow-card ring-1 ring-line">
+    <SectionTitle>{title}</SectionTitle>
+    {children}
+  </section>
+}
+
+/** Itens de um passo. "Etapa indisponível" quando o modelo não respondeu a esse passo. */
+function Items<T>({value, empty, render}: {value: HearingStep<T>; empty: string; render: (item: T) => ReactNode}) {
+  if (!Array.isArray(value)) return <Hint>Etapa indisponível</Hint>
+  if (!value.length) return <Hint>{empty}</Hint>
+  return <ul className="space-y-3">{value.map((item, i) => <li key={i} className="min-w-0 space-y-1 text-sm leading-relaxed text-ink">
+    {render(item)}
+  </li>)}</ul>
+}
+
+/** Itens sem fonte nas peças, por último, com o aviso da spec 2.2. */
+function Loose({items}: {items: HearingLoose[]}) {
+  if (!items.length) return null
+  return <Notice tone="warn" title="Hipótese do modelo, sem fonte nas peças">
+    <ul className="space-y-1">{items.map((item, i) => <li key={i}>{item.texto ?? item.tema}</li>)}</ul>
+  </Notice>
 }

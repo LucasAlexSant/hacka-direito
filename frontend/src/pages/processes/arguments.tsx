@@ -44,7 +44,7 @@ export function ArgumentsPanel({item, pieces, docLink, revision, busy, run, edit
   return <div className="space-y-6">
     <Segmented label="Visão das teses" value={view} onChange={v => setView(v as ArgumentsView)}
       options={[['quadro', 'Quadro'], ['simulador', 'Simulador']]}/>
-    {view === 'simulador' ? <HearingPanel processId={item.id} client={board.client} theses={clientTheses} edit={edit}/> : <>
+    {view === 'simulador' ? <HearingPanel processId={item.id} client={board.client} theses={clientTheses} edit={edit} docLink={docLink}/> : <>
       {board.notice && <ClientNotice base={base} busy={busy} run={run} notice={board.notice}/>}
       {board.proposals.length > 0 && <Proposals proposals={board.proposals} shared={shared}/>}
       {cols ? <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">

@@ -70,3 +70,20 @@ export type HearingDossier = {client: PartySide; adversary: PartySide
   pieces: {id: string; piece: string; side: Side | null; date: string | null; ordem: number; title: string}[]
   missing: string[]; controversies: {texto: string; document: string}[]
   theses: HearingThesis[]; opposing: HearingThesis[]; weaknesses: Record<string, HearingWeakness[]>}
+
+/** Passo da simulação (`docs/specs/simulador-audiencia.md`, seção 5): lista, ou `indisponivel` se o modelo não respondeu. */
+export type HearingStep<T> = T[] | {status: 'indisponivel'}
+/** Item sem fonte válida nas peças. `passo` diz de que etapa veio; o texto está em `texto` ou, no roteiro, em `tema`. */
+export type HearingLoose = {passo: string; fontes: string[]; texto?: string; tema?: string; pontos?: string[]}
+export type HearingScript = {tema: string; pontos: string[]; teses: string[]; fontes: string[]}
+export type HearingClaim = {texto: string; fontes: string[]}
+export type HearingAnswer = {contra: string; texto: string; fontes: string[]}
+export type HearingQuestion = {para: PartySide; texto: string; motivo: string; fontes: string[]}
+/** Simulação gravada (`GET /processes/{id}/hearing/simulations/{sim}`, simulador fase 2). */
+export type HearingSimulation = {id: string; process: string; theses: string[]; client: PartySide; date: string
+  provider: string | null; model: string | null; dossier: HearingDossier
+  result: {status: 'generated' | 'unavailable'; roteiro: HearingStep<HearingScript>; temas_sem_prova: HearingStep<HearingClaim>
+    por_tese: Record<string, {contra_argumentos: HearingStep<HearingClaim>; respostas: HearingStep<HearingAnswer>
+      lacunas: HearingStep<{texto: string}>; perguntas: HearingStep<HearingQuestion>; pontos_fracos: HearingStep<HearingClaim>
+      sem_fonte: HearingLoose[]}>
+    sem_fonte: HearingLoose[]}}

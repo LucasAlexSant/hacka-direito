@@ -1041,6 +1041,22 @@ def create_app(db=engine, corpus=None):
             s.audit("Simulação removida", id, actor, sim)
             return {"id": sim, "removed": True}
 
+    @app.get("/api/processes/{id}/hearing/simulations/{sim}/roteiro.docx", tags=["Processos"])
+    def hearing_script_docx(id: str, sim: str, actor: auth.Actor):
+        """Roteiro da audiência em DOCX, lido da simulação gravada: não chama IA nem rede. Sala sem acesso ou simulação
+        de outra sala: 404. Simulação sem resposta do modelo (`unavailable`): 409, sem roteiro para exportar."""
+        with session() as s:
+            record = room(s, id, actor)
+            row = s.get("hearing_simulations", sim)
+            if not row or row["process"] != id:
+                raise HTTPException(404, "Simulação não encontrada nesta sala.")
+            if row["result"].get("status") == "unavailable":
+                raise HTTPException(409, "A simulação não teve resposta do modelo, então não há roteiro para exportar.")
+            titles = {doc["id"]: doc["title"] for doc in cases.ordered(s, record)}
+        body = exports.hearing_script(record, row, titles)
+        return Response(body, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        headers={"Content-Disposition": f'attachment; filename="roteiro-{sim}.docx"'})
+
     @app.post("/api/processes/{id}/documents/{doc}/digest", tags=["Processos"], status_code=202)
     def digest_piece(id: str, doc: str, actor: auth.Actor):
         """Resumo da peça por IA, como tarefa. O resumo não é fonte: nas análises ele entra como `resumos_das_pecas`."""

@@ -3,6 +3,8 @@
 - Parecer: verificações, evidências e fontes LEX citadas, com a data de referência.
 - Redline: texto vigente da cláusula e texto sugerido a partir da política, com as diferenças marcadas
   (vermelho riscado para o que sai, azul sublinhado para o que entra).
+- Roteiro de audiência: a simulação gravada (teses, roteiro, perguntas do juiz, pontos fracos e contra-argumentos),
+  com as fontes de cada item. Lê só a simulação: não chama IA nem rede.
 
 Os textos saem do registro da revisão, não de nova geração. Os documentos são rascunhos para o responsável:
 não substituem a análise jurídica nem a assinatura.
@@ -67,4 +69,109 @@ def redline(title, section, original, suggested):
             _run(paragraph, " ".join(before[i1:i2]) + " ", strike=True, color=(0xB0, 0x1E, 0x1E))
         if tag in ("insert", "replace"):
             _run(paragraph, " ".join(after[j1:j2]) + " ", underline=True, color=(0x1F, 0x4E, 0xA8))
+    return _bytes(document)
+
+
+HEARING_FOOTER = "Simulação para treino, não parecer. Não prevê o resultado nem substitui a análise do advogado."
+SYNTHETIC = "Dados sintéticos."
+UNAVAILABLE_STEP = "Etapa indisponível."
+EMPTY_STEP = "Nenhum item neste bloco."
+NO_SOURCE = "Hipótese do modelo, sem fonte nas peças."
+
+
+def _sources(ids, titles):
+    """Fontes de um item: o título da peça; sem título (fonte do acervo, LEX-n), o próprio ID."""
+    labels = list(dict.fromkeys(titles.get(i, i) for i in ids))
+    return "Fontes: " + "; ".join(labels) if labels else "Sem fonte."
+
+
+def _items(document, value):
+    """Itens de um passo. Passo indisponível e bloco vazio viram uma linha de aviso."""
+    if not isinstance(value, list):
+        document.add_paragraph(UNAVAILABLE_STEP)
+        return []
+    if not value:
+        document.add_paragraph(EMPTY_STEP)
+    return value
+
+
+def hearing_script(room, simulation, titles):
+    """Roteiro da audiência a partir da simulação gravada: sala, data e teses escolhidas; depois os quatro blocos da
+    tela (Roteiro, Perguntas do juiz, Pontos fracos e lacunas, Contra-argumentos) e, por último, as hipóteses sem fonte.
+    `titles` mapeia o ID de cada peça da sala para o título. Rodapé: simulação para treino; em sala sintética, também
+    'Dados sintéticos.'"""
+    dossier, result = simulation["dossier"], simulation["result"]
+    theses, por_tese = dossier["theses"], result["por_tese"]
+    texts = {thesis["id"]: thesis["text"] for thesis in theses}
+    document = Document()
+    document.add_heading("Roteiro de audiência", level=1)
+    date = "/".join(reversed(simulation["date"].split("-")))
+    document.add_paragraph(f"Sala {room.get('number') or 'sem número CNJ'} · {room.get('title', '')} · simulação de {date}.")
+    document.add_paragraph(f"Cliente: {dossier['client']}. Parte contrária: {dossier['adversary']}.")
+    document.add_heading("Teses escolhidas", level=2)
+    for thesis in theses:
+        document.add_paragraph(f"{thesis['text']} ({thesis['kind']}, {thesis['side']})", style="List Bullet")
+
+    document.add_heading("Roteiro", level=2)
+    for item in _items(document, result["roteiro"]):
+        document.add_paragraph().add_run(item["tema"]).bold = True
+        if item.get("pontos"):
+            document.add_paragraph("Pontos: " + "; ".join(item["pontos"]), style="List Bullet")
+        if item.get("teses"):
+            document.add_paragraph("Teses: " + "; ".join(texts.get(t, t) for t in item["teses"]), style="List Bullet")
+        document.add_paragraph(_sources(item.get("fontes", []), titles))
+
+    document.add_heading("Perguntas do juiz", level=2)
+    for thesis in theses:
+        document.add_heading(thesis["text"], level=3)
+        for question in _items(document, por_tese[thesis["id"]]["perguntas"]):
+            document.add_paragraph(f"Para {question['para']}: {question['texto']}", style="List Bullet")
+            if question.get("motivo"):
+                document.add_paragraph(f"Motivo: {question['motivo']}")
+            document.add_paragraph(_sources(question.get("fontes", []), titles))
+
+    document.add_heading("Pontos fracos e lacunas", level=2)
+    for theme in _items(document, result["temas_sem_prova"]):
+        document.add_paragraph(f"Tema sem prova: {theme['texto']}. {_sources(theme.get('fontes', []), titles)}",
+                               style="List Bullet")
+    for thesis in theses:
+        block = por_tese[thesis["id"]]
+        document.add_heading(thesis["text"], level=3)
+        for weak in dossier["weaknesses"].get(thesis["id"], []):
+            document.add_paragraph(f"{weak['label']}: {weak['detail']}", style="List Bullet")
+        for point in _items(document, block["pontos_fracos"]):
+            document.add_paragraph(f"Ponto fraco: {point['texto']}. {_sources(point.get('fontes', []), titles)}",
+                                   style="List Bullet")
+        for gap in _items(document, block["lacunas"]):
+            document.add_paragraph(f"Lacuna: {gap['texto']}", style="List Bullet")
+
+    document.add_heading("Contra-argumentos", level=2)
+    for thesis in theses:
+        block = por_tese[thesis["id"]]
+        document.add_heading(thesis["text"], level=3)
+        attacks = _items(document, block["contra_argumentos"])
+        answers = _items(document, block["respostas"])
+        for attack in attacks:
+            document.add_paragraph(f"{attack['texto']}. {_sources(attack.get('fontes', []), titles)}",
+                                   style="List Bullet")
+            for answer in answers:
+                if answer.get("contra") == attack["texto"]:
+                    document.add_paragraph(f"Resposta sugerida: {answer['texto']}. "
+                                           f"{_sources(answer.get('fontes', []), titles)}")
+        attacked = {attack["texto"] for attack in attacks}
+        for answer in answers:
+            if answer.get("contra") not in attacked:
+                document.add_paragraph(f"Resposta sugerida a \"{answer.get('contra', '')}\": {answer['texto']}. "
+                                       f"{_sources(answer.get('fontes', []), titles)}")
+
+    leftovers = [*result.get("sem_fonte", []), *(item for block in por_tese.values() for item in block.get("sem_fonte", []))]
+    if leftovers:
+        document.add_heading("Hipóteses sem fonte", level=2)
+        document.add_paragraph(NO_SOURCE)
+        for item in leftovers:
+            document.add_paragraph(item.get("texto") or item.get("tema", ""), style="List Bullet")
+
+    footer = document.sections[0].footer
+    footer.is_linked_to_previous = False
+    footer.paragraphs[0].text = " ".join([HEARING_FOOTER, *([SYNTHETIC] if room.get("synthetic") else [])])
     return _bytes(document)

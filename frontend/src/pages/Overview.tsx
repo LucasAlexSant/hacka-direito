@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowRight, CalendarClock, ClipboardCheck, TriangleAlert } from 'lucide-react'
+import { ArrowRight, CalendarClock, ClipboardCheck, ListChecks, TriangleAlert } from 'lucide-react'
 import { MAIN } from '../lib/catalog'
 import { cn, money, plural, type Row } from '../lib/utils'
 import { useDataState } from '../lib/api'
-import type { AgendaItem } from '../lib/types'
+import type { AgendaItem, RoomListRow } from '../lib/types'
+import type { RoomTab } from './processes'
 import { Badge, Button, Card, PageHeader, Segmented, Skeleton } from '../components/ui'
 
 type Band = AgendaItem['band']
@@ -17,18 +18,26 @@ const RowsSkeleton = () => <div className="space-y-3 p-5"><Skeleton className="h
 /** Faixas do Início: só prazos que pedem ação agora. Ordem e contagem vêm de `GET /api/agenda` (`tasks.agenda`). */
 const urgentBands: [Band, string][] = [['vencidas', 'Vencidas'], ['hoje', 'Hoje'], ['proximos', 'Próximos 5 dias úteis']]
 const DEADLINE_LIMIT = 8
+/** Códigos de `processes.pendencias` (backend), do mais grave ao menos grave. O primeiro item de cada sala decide a posição. */
+const PENDENCIA_ORDER = ['prazo_vencido', 'peca_nao_conferida', 'tese_sem_resposta', 'propostas', 'consistencia_desatualizada', 'ficha_incompleta']
+const PENDENCIA_LIMIT = 8
+const gravidade = (code: string) => PENDENCIA_ORDER.indexOf(code) < 0 ? PENDENCIA_ORDER.length : PENDENCIA_ORDER.indexOf(code)
+const somaContagens = (room: RoomListRow) => room.pendencias.reduce((total, item) => total + item.count, 0)
 const agendaEmpty: AgendaData = {items: [], counts: {}}
 /** AAAA-MM-DD vira dd/mm. Sem vencimento, traço. */
 const shortDay = (iso: string | null) => iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '—'
 
 export function Overview({contract, revision, open, openProcess, nav}: {contract: Row; revision: number; open: () => void;
-  openProcess: (id: string) => void; nav: (page: string) => void}) {
+  openProcess: (id: string, tab?: RoomTab) => void; nav: (page: string) => void}) {
   const version = contract.version
   const agenda = useDataState<AgendaData>('/agenda?mine=false', agendaEmpty, revision)
   const contracts = useDataState<Row[]>('/contracts', [], revision)
-  const processes = useDataState<Row[]>('/processes', [], revision)
+  const processes = useDataState<RoomListRow[]>('/processes', [], revision)
   const inReview = contracts.data.filter(c => c.status === 'em revisão')
   const flagged = processes.data.filter(r => (r.alerts?.alta || 0) > 0).sort((a, b) => (b.alerts?.alta || 0) - (a.alerts?.alta || 0))
+  const pending = processes.data.filter(r => r.pendencias.length > 0)
+    .sort((a, b) => gravidade(a.pendencias[0].code) - gravidade(b.pendencias[0].code) || somaContagens(b) - somaContagens(a))
+  const pendingShown = pending.slice(0, PENDENCIA_LIMIT)
   const urgent = agenda.data.items.filter(item => urgentBands.some(([band]) => band === item.band))
   const shown = urgent.slice(0, DEADLINE_LIMIT)
   const urgentTotal = urgentBands.reduce((total, [band]) => total + (agenda.data.counts[band] ?? 0), 0)
@@ -64,6 +73,19 @@ export function Overview({contract, revision, open, openProcess, nav}: {contract
             </section>
           })}
         </div> : <Empty>{agenda.data.items.length ? 'Nenhum prazo vencido ou nos próximos 5 dias úteis.' : 'Nenhum prazo aberto nas suas salas.'}</Empty>}
+      </Card>
+
+      <Card title="Pendências" icon={<ListChecks size={16}/>} extra={processes.ready && <Count n={pending.length}/>}>
+        {!processes.ready ? <RowsSkeleton/> : pending.length ? <ul className="divide-y divide-line">
+          {pendingShown.map(r => <li key={r.id} className="space-y-2.5 px-5 py-4">
+            <p className="truncate text-sm font-medium text-ink">{r.title}</p>
+            <div className="flex flex-wrap gap-2">
+              {r.pendencias.map(item => <button key={item.code} type="button" onClick={() => openProcess(r.id, item.tab as RoomTab)}
+                className="inline-flex items-center gap-2 rounded-lg px-2.5 py-1 text-xs font-medium text-ink-2 ring-1 ring-line transition-colors hover:bg-sunk hover:text-brand">
+                {item.label}<Count n={item.count}/></button>)}
+            </div>
+          </li>)}
+        </ul> : <Empty>Sem pendências</Empty>}
       </Card>
 
       <Card title="Salas com alerta alto" icon={<TriangleAlert size={16}/>} extra={processes.ready && <Count n={flagged.length}/>}>

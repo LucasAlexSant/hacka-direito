@@ -36,6 +36,8 @@ export type CaseDocument = {id: string; title: string; piece: string; side: Side
 export type Room = Row & {id: string; number: string | null; title: string; court: string | null
   client: {side: 'Polo ativo' | 'Polo passivo' | null; party: string | null}; secret: boolean
   members: string[]; documents: string[]; case_documents: CaseDocument[]; consistency_outdated?: boolean; pendencias: Pendencia[]}
+/** Linha da lista de salas (`GET /api/processes`): `pendencias` vem resumido, sem `ids`, do mais grave ao menos grave. */
+export type RoomListRow = Row & {id: string; pendencias: Omit<Pendencia, 'ids'>[]}
 export type Run = (path: string, payload: object | FormData, label: string, method?: 'DELETE' | 'PATCH' | 'PUT')
   => Promise<Row | undefined>
 

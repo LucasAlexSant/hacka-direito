@@ -17,7 +17,7 @@ export const pages = [
 ] as const satisfies readonly (readonly [string, string, LucideIcon])[]
 
 export const pageEyebrow: Record<string, string> = {
-  overview: 'Painel', contracts: 'Contratos', review: 'Revisão jurídica', processes: 'Acervo e análise',
+  overview: 'Escritório', contracts: 'Contratos', review: 'Revisão jurídica', processes: 'Escritório', agenda: 'Escritório',
   knowledge: 'Acervo e regras', policies: 'Acervo e regras', graph: 'Acervo e regras',
   decisions: 'Governança', impact: 'Governança', context: 'Pesquisa', audit: 'Operação',
   evaluation: 'Operação', settings: 'Operação',
@@ -25,8 +25,8 @@ export const pageEyebrow: Record<string, string> = {
 
 /** Menu lateral: seções sempre visíveis, na ordem do trabalho (fazer, decidir, consultar, operar). */
 export const navSections = [
-  {name: 'Trabalho', pages: ['overview', 'contracts', 'processes', 'agenda', 'context']},
-  {name: 'Governança', pages: ['decisions', 'impact', 'policies']},
+  {name: 'Escritório', pages: ['overview', 'processes', 'agenda', 'context']},
+  {name: 'Contratos e governança', pages: ['contracts', 'decisions', 'impact', 'policies']},
   {name: 'Acervo', pages: ['knowledge', 'graph']},
   {name: 'Sistema', pages: ['audit', 'evaluation', 'settings']},
 ]

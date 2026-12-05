@@ -12,10 +12,11 @@ import { NotesPanel } from './notes'
 
 /** Painel da sala: o que falta, o que exige atenção agora, as teses sem resposta, os pedidos e a ficha do caso.
  * Tudo vem do servidor; a tela só organiza e leva a cada ação. */
-export function OverviewPanel({item, tasks, pieces, docLink, revision, busy, run, roles, go, analyze, edit, attach, openPiece,
-  openContract}: {item: Row; tasks: Task[]; pieces: Map<string, CaseDocument>; docLink: DocLink; revision: number; busy: boolean;
+export function OverviewPanel({item, tasks, pieces, docLink, revision, busy, run, roles, go, analyze, prepareHearing, edit, attach,
+  openPiece, openContract}: {item: Row; tasks: Task[]; pieces: Map<string, CaseDocument>; docLink: DocLink; revision: number; busy: boolean;
   run: Run; roles: Record<string, string[]>; go: (tab: string) => void; analyze: (mode: string) => void;
-  edit: (section?: string) => void; attach: (files: File[]) => void; openPiece: (doc: string) => void; openContract: (id: string) => void}) {
+  prepareHearing: () => void; edit: (section?: string) => void; attach: (files: File[]) => void; openPiece: (doc: string) => void;
+  openContract: (id: string) => void}) {
   const base = '/processes/' + encodeURIComponent(item.id)
   const readiness: Readiness = item.readiness || {done: 0, total: 0, items: []}
   const situation = item.situation
@@ -159,6 +160,7 @@ export function OverviewPanel({item, tasks, pieces, docLink, revision, busy, run
           <Button size="sm" onClick={() => analyze('resumo')}>Resumo</Button>
           <Button size="sm" onClick={() => analyze('criticos')}>Pontos críticos</Button>
           <Button size="sm" onClick={() => analyze('providencias')}>Próximos passos</Button>
+          <Button size="sm" variant="secondary" onClick={prepareHearing}>Preparar audiência</Button>
         </div>
         <Button size="sm" variant="link" onClick={() => go('analises')}>Todas as análises <ArrowRight size={14} aria-hidden="true"/></Button>
       </section>

@@ -23,15 +23,16 @@ const lawTone = (status: string): Tone => /revogad/.test(status) ? 'red' : /não
 type Shared = {base: string; busy: boolean; run: Run; docLink: DocLink; pieces: Map<string, CaseDocument>
   decisions: CaseDocument[]; bySide: Record<string, Argument[]>; processId: string}
 
-type View = 'quadro' | 'simulador'
+export type ArgumentsView = 'quadro' | 'simulador'
 
 /** Aba Teses: o Quadro (propostas da IA no topo, depois a favor, contra, sem resposta e em disputa quando há lado do
- * cliente; sem lado, as teses por polo e um atalho para definir o cliente) e o Simulador de audiência (fase 1, sem IA). */
-export function ArgumentsPanel({item, pieces, docLink, revision, busy, run, edit}: {item: Row; pieces: Map<string, CaseDocument>;
-  docLink: DocLink; revision: number; busy: boolean; run: Run; edit: (section?: string) => void}) {
+ * cliente; sem lado, as teses por polo e um atalho para definir o cliente) e o Simulador de audiência (fase 1, sem IA).
+ * A visão vem de ProcessDetail, que decide se a aba abre no Quadro ou no Simulador. */
+export function ArgumentsPanel({item, pieces, docLink, revision, busy, run, edit, view, setView}: {item: Row;
+  pieces: Map<string, CaseDocument>; docLink: DocLink; revision: number; busy: boolean; run: Run;
+  edit: (section?: string) => void; view: ArgumentsView; setView: (view: ArgumentsView) => void}) {
   const base = '/processes/' + encodeURIComponent(item.id)
   const {data: board, ready, error} = useDataState<Board | null>(base + '/board', null, revision)
-  const [view, setView] = useState<View>('quadro')
   if (error) return <Notice tone="danger" role="alert">Não foi possível carregar o quadro. {error}</Notice>
   if (!ready || !board) return <div role="status" aria-label="Carregando argumentos" className="space-y-4">
     <Skeleton className="h-24 rounded-xl"/><Skeleton className="h-64 rounded-xl"/></div>
@@ -41,7 +42,7 @@ export function ArgumentsPanel({item, pieces, docLink, revision, busy, run, edit
   const cols = board.columns
   const clientTheses = board.client ? (board.by_side[board.client] || []).filter(a => a.confirmed) : []
   return <div className="space-y-6">
-    <Segmented label="Visão das teses" value={view} onChange={v => setView(v as View)}
+    <Segmented label="Visão das teses" value={view} onChange={v => setView(v as ArgumentsView)}
       options={[['quadro', 'Quadro'], ['simulador', 'Simulador']]}/>
     {view === 'simulador' ? <HearingPanel processId={item.id} client={board.client} theses={clientTheses} edit={edit}/> : <>
       {board.notice && <ClientNotice base={base} busy={busy} run={run} notice={board.notice}/>}

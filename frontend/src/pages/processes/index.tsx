@@ -9,7 +9,7 @@ import { CaseFiles } from './CaseFiles'
 import { NewRoomWizard, emptyWizard, type WizardDraft } from './NewRoomWizard'
 import { TasksPanel } from './tasks'
 import { FilePicker } from './AttachDocument'
-import { ArgumentsPanel } from './arguments'
+import { ArgumentsPanel, type ArgumentsView } from './arguments'
 import { AndamentoPanel } from './andamento'
 import { aiReady, extractable, extractTheses, type Progress } from './extraction'
 import { RoomHeader } from './RoomHeader'
@@ -212,6 +212,8 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
   /** Aba aberta. Começa em `startTab` e fica aqui, então dura enquanto a sala está na tela; `key={id}` em `Processes`
    * recria este componente ao trocar de sala, e a aba volta ao Painel (App zera `startTab` em `selectRoom`). */
   const [tab, setTab] = useState<string>(startTab)
+  /** Visão da aba Teses. Começa no Quadro; só o botão 'Preparar audiência' do Painel abre o Simulador. */
+  const [teseView, setTeseView] = useState<ArgumentsView>('quadro')
   const wide = useWide()
   const [analysisView, setAnalysisView] = useState<'ai' | 'consistency'>('ai')
   const [request, setRequest] = useState<{mode: string; at: number} | null>(null)
@@ -247,8 +249,13 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
   const nextUnreviewed = openedDoc ? (docs.find(d => !d.reviewed && d.id !== openedDoc.id) ?? null) : null
   /** Abre a gaveta "Editar ficha"; `section` leva a rolagem até o bloco pedido. */
   const edit = (section?: string) => setEditing({section})
-  /** Abre uma aba pelo id: painel, andamento, teses, analises, prazos, fundamentos ou relacoes. */
-  const go = (id: string) => setTab(id)
+  /** Abre uma aba pelo id: painel, andamento, teses, analises, prazos, fundamentos ou relacoes. Teses sempre abre o Quadro. */
+  const go = (id: string) => {
+    if (id === 'teses') setTeseView('quadro')
+    setTab(id)
+  }
+  /** Botão 'Preparar audiência' do Painel: abre Teses já no Simulador. */
+  const prepareHearing = () => { setTeseView('simulador'); setTab('teses') }
   /** Anexa vários arquivos, um por vez: a falha de um arquivo não para os outros. Depois extrai as teses das peças de polo. */
   async function attach(files: File[]) {
     setAttaching(true)
@@ -299,12 +306,12 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
 
   let panel: ReactNode
   if (tab === 'painel') panel = <OverviewPanel item={item} tasks={tasks} pieces={pieces} docLink={docLink} revision={revision}
-    busy={busy} run={run} roles={roles} go={go} analyze={analyze} edit={edit} attach={attach} openPiece={id => setOpenDoc(id)}
-    openContract={openContract}/>
+    busy={busy} run={run} roles={roles} go={go} analyze={analyze} prepareHearing={prepareHearing} edit={edit} attach={attach}
+    openPiece={id => setOpenDoc(id)} openContract={openContract}/>
   else if (tab === 'andamento') panel = <AndamentoPanel item={item} tasks={tasks} pieces={pieces} docLink={docLink}
     openPiece={id => setOpenDoc(id)}/>
   else if (tab === 'teses') panel = <ArgumentsPanel key={extractedAt} item={item} pieces={pieces} docLink={docLink}
-    revision={revision} busy={busy} run={run} edit={edit}/>
+    revision={revision} busy={busy} run={run} edit={edit} view={teseView} setView={setTeseView}/>
   else if (tab === 'analises') panel = <AnalysisPanel item={item} revision={revision} docLink={docLink} view={analysisView}
     setView={setAnalysisView} request={request} check={check} runCheck={runCheck}/>
   else if (tab === 'prazos') panel = <TasksPanel item={item} tasks={tasks} run={run} busy={busy} pieces={pieces} docLink={docLink}/>
@@ -329,7 +336,7 @@ function ProcessDetail({item, revision, busy, roles, run, docLink, select, openC
         {!wide && <Disclosure summary={<span>Autos · {docs.length} {docs.length === 1 ? 'peça' : 'peças'}</span>}
           open={unreviewed > 0}>{autos}</Disclosure>}
         <section className="min-w-0 overflow-hidden rounded-2xl bg-paper shadow-card ring-1 ring-line">
-          <Tabs tabs={tabs} value={tab} onChange={setTab} label="Seções do processo"/>
+          <Tabs tabs={tabs} value={tab} onChange={go} label="Seções do processo"/>
           <div role="tabpanel" id={'panel-' + tab} aria-labelledby={'tab-' + tab} className="min-w-0 p-6 md:p-7">
             <motion.div key={tab} initial={{opacity: 0, y: 6}} animate={{opacity: 1, y: 0}} transition={{duration: 0.2, ease: [0.2, 0.7, 0.2, 1]}}>
               {panel}
